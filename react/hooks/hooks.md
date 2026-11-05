@@ -15,7 +15,12 @@ Hooks 在一定程度上更好地体现了 React 的开发思想，即从 State 
 Hooks 和  Class 两种方式在 React 开发中几乎是完全等价的，没有绝对的优劣。
 如果你决定开始使用 Hooks，那么对于已有的 Class 组件，其实是完全没必要进行立刻重构的。只要在新的功能上，再来使用函数组件和 Hooks 就可以了。
 
-React 提供的 Hooks 其实非常少，一共只有 10 个，比如 useState、useEffect、useCallback、useMemo、useRef、useContext 等等。
+React 内置的 Hooks 并不算多，到 React 19 为止一共 18 个，可以分成三类：
+- **基础 Hooks**：useState、useEffect、useContext、useReducer、useRef、useMemo、useCallback、useImperativeHandle、useLayoutEffect、useInsertionEffect、useDebugValue
+- **并发特性 Hooks**：useTransition、useDeferredValue、useId、useSyncExternalStore
+- **React 19 新增**：useOptimistic、useActionState、useFormStatus、use
+
+本篇只讲最常用的几个，其余的可以看 [18新增Hooks.md](./18新增Hooks.md)、[19新增Hooks.md](./19新增Hooks.md) 等笔记。
 
 ---
 
@@ -51,7 +56,9 @@ export default function UserInfoModalWrapper({
   // 如果对话框不显示，则不 render 任何内容
   if (!visible) return null; 
   // 否则真正执行对话框的组件逻辑
-  return <UserInfoModal {...rest} />;
+  // 注意：visible 被上面的 rest 排除掉了，必须显式传下去，
+  // 否则 UserInfoModal 内部的 `if (!visible) return null` 会命中，组件永远渲染不出内容
+  return <UserInfoModal visible={visible} {...rest} />;
 }
 ```
 
@@ -77,8 +84,40 @@ const [todos, setTodos] = useState([{ text: 'Learn Hooks' }]);
 - 从 URL 中读到的值。比如有时需要读取 URL 中的参数，把它作为组件的一部分状态。那么我们可以在每次需要用的时候从 URL 中读取，而不是读出来直接放到 state 里。
 - 从 cookie、localStorage 中读取的值。通常来说，也是每次要用的时候直接去读取，而不是读出来后放到 state 里。
 
-调用 state 更新函数后，组件的更新是异步的，不会马上执行；在 React 18 里，更是为更新 state 加入了自动批处理功能: <strong>多个 state 更新函数调用会被合并到一次重新渲染中</strong>。
-例如，下面的代码中，组件只会重新渲染一次，而且这次渲染使用了两个 state 分别的最新值。这就是 React对多个 state 更新的自动批处理。
+调用 state 更新函数后，**当前这次函数执行中的 state 变量不会立刻改变**。state 在一次渲染中是一个快照：
+
+```jsx
+function Counter() {
+  const [count, setCount] = useState(0);
+  console.log(count); // 0
+  setCount(1);
+  console.log(count); // 还是 0！要等下一次渲染才是 1
+}
+```
+
+React 会在事件处理函数执行完毕、浏览器绘制之前统一处理这些更新。所以在同一次事件里连续调用多次 `setState`，读到的始终是同一个旧快照：
+
+```jsx
+setCount(count + 1);
+setCount(count + 1);
+setCount(count + 1);
+// 最终只 +1，因为三次读到的 count 都是 0
+```
+
+要基于最新值计算，就要用**函数式更新**，把"怎么算"交给 React，而不是传一个算好的值：
+
+```jsx
+setCount(prev => prev + 1);
+setCount(prev => prev + 1);
+setCount(prev => prev + 1);
+// 最终 +3
+```
+
+### 自动批处理
+React 18 起，**所有**更新都会被自动批处理（合并到一次重新渲染中），不再局限于 React 事件处理函数。
+
+例如下面的代码，组件只会重新渲染一次，而且这次渲染使用了两个 state 分别的最新值：
+
 ```jsx
 function App() {
   const [showAdd, setShowAdd] = useState(false);
@@ -93,9 +132,10 @@ function App() {
   };
   // ...省略
 }
-
 ```
-然而需要注意的是，自动批处理功能在 React 18 版本以前，只在 React 事件处理函数中生效。如果 state 更新语句所在的区域稍有不同，比如将两个 state 更新写在异步请求的回调函数中，自动批处理就失效了。
+
+在 React 18 之前，自动批处理只在 React 事件处理函数中生效。如果 state 更新语句所在的区域稍有不同，比如将两个 state 更新写在异步请求的回调函数中，每个更新都会各自触发一次渲染：
+
 ```
 const Search = () => {
   const [province, setProvince] = useState(null);
@@ -110,18 +150,13 @@ const Search = () => {
   // ...省略
 ```
 
-
-下面的方式，可以保证更新函数使用最新的 state 来计算新 state 值
-```jsx
-setShowAdd(prevState => !prevState);
-setTodoList(prevState => {
-  return [...prevState, aNewTodoItem];
-});
-```
+React 18 之后，即使是这样的异步回调，两个更新也会被合并成一次渲染。
 
 ---
 
 ## useEffect：执行副作用
+> 关于 Render / Commit 两阶段、以及"什么时候会触发 Render"，详见 [React渲染流程.md](./React渲染流程.md)。
+
 useEffect is a React Hook that lets you [synchronize a component with an external system](https://react.dev/learn/synchronizing-with-effects).
 
 Effects let you run some code after rendering so that you can synchronize your component with some system outside of React.
@@ -148,20 +183,21 @@ Event handlers contain “side effects” (they change the program’s state) ca
 useEffect(callback, dependencies)
 ```
 第一个为要执行的函数 callback，第二个是可选的依赖项数组 dependencies。
-其中依赖项是可选的，如果不指定，那么 callback 就会在<strong>每次组件render()完后都执行</strong>；
+其中依赖项是可选的，如果不指定，那么 callback 就会在<strong>每次组件 commit 之后都执行</strong>；
 如果指定了，那么只有<strong>依赖项中的值发生变化</strong>的时候，它才会执行。
 
+> 这里用的是 "commit" 而不是 "render"。一次 render 可能被并发渲染丢弃、被 StrictMode 重跑，但只要没有 commit，effect 就不会执行。详见 [React渲染流程.md](./React渲染流程.md)。
 
 总结一下，useEffect 让我们能够在下面四种时机去执行一个回调函数产生副作用：
-- 每次 render 后执行：不提供第二个依赖项参数。比如 useEffect(() => {})。
-- 仅第一次 render 后执行：提供一个空数组作为依赖项。比如 useEffect(() => {}, [])。
+- 每次 commit 后执行：不提供第二个依赖项参数。比如 useEffect(() => {})。
+- 仅第一次 commit 后执行：提供一个空数组作为依赖项。比如 useEffect(() => {}, [])。
 - 第一次以及依赖项发生变化后执行：提供依赖项数组。比如 useEffect(() => {}, [deps])。
 - 组件 unmount 后执行返回的一个回调函数。比如 useEffect(() => { return () => {} }, [])。
 
 那么在定义依赖项时，我们需要注意以下三点：
 - 依赖项中定义的变量一定是会在回调函数中用到的，否则声明依赖项其实是没有意义的。
 - 依赖项一般是一个常量数组，而不是一个变量。因为一般在创建 callback 的时候，你其实非常清楚其中要用到哪些依赖项了。
-- React 会使用<strong>浅比较</strong>来对比依赖项是否发生了变化，所以要特别注意数组或者对象类型。如果你是每次创建一个新对象，即使和之前的值是等价的，也会被认为是依赖项发生了变化。这是一个刚开始使用 Hooks 时很容易导致 Bug 的地方。
+- React 会对依赖数组<strong>逐项做 `Object.is` 比较</strong>来判断依赖项是否发生了变化，所以要特别注意数组或者对象类型。如果你是每次创建一个新对象，即使和之前的值是等价的，也会被认为是依赖项发生了变化。这是一个刚开始使用 Hooks 时很容易导致 Bug 的地方。
 
 ```
 function Sample() {
@@ -176,14 +212,21 @@ function Sample() {
 所以在作为依赖项的时候进行引用的比较，实际上被认为是发生了变化的。
 
 ### useEffect和useLayoutEffect的区别
-- useEffect 是异步执行的，而useLayoutEffect是同步执行的。
-- useEffect 的执行时机是浏览器完成渲染之后，而 useLayoutEffect 的执行时机是浏览器把内容真正渲染到界面之前。
+- useEffect 是异步执行的，而 useLayoutEffect 是同步执行的。
+- useEffect 的执行时机是浏览器绘制（paint）之后，而 useLayoutEffect 的执行时机是浏览器把内容真正渲染到界面之前。
 - 如果你在 ssr 的时候使用这个函数会有一个 warning。
 ```
 Warning: useLayoutEffect does nothing on the server, because...
 ```
 这是因为 useLayoutEffect 是不会在服务端执行的，所以就有可能导致 ssr 渲染出来的内容和实际的首屏内容并不一致。
-所以，这时候应该用useEffect代替useLayoutEffect.
+所以这时候应该用 useEffect 代替 useLayoutEffect。
+
+怎么选：
+- **默认用 useEffect**。
+- 只有当你需要在绘制前**同步读取或修改 DOM 布局**时（比如测量元素尺寸、避免闪烁、集成需要同步更新的第三方库），才用 useLayoutEffect。
+- 因为 useLayoutEffect 会阻塞绘制，用多了会掉帧。
+
+更详细的对比见 [React渲染流程.md](./React渲染流程.md)。
 
 ## useCallback
 ```
@@ -191,6 +234,21 @@ useCallback(fn, deps)
 ```
 这里 fn 是定义的回调函数，deps 是依赖的变量数组。只有当某个依赖变量发生变化时，才会重新声明 fn 这个回调函数，
 否则函数保持不变。注意，这里并不是说依赖项变了才会执行函数，要与useMemo区分开来。
+
+它最常见的用途是**给被 `React.memo` 包裹的子组件提供稳定的引用**，避免父组件每次渲染都因为 props 引用变了而让子组件白白重渲染：
+
+```jsx
+const Parent = () => {
+  const [count, setCount] = useState(0);
+  // 不加 useCallback 的话，每次渲染都是一个新函数，memo 的子组件会跟着重渲染
+  const handleClick = useCallback(() => {
+    console.log('clicked');
+  }, []);
+  return <MemoizedChild onClick={handleClick} />;
+};
+```
+
+如果子组件没有被 memo 包裹，`useCallback` 基本没有意义。
 
 
 ## useMemo
@@ -204,12 +262,12 @@ useMemo(fn, deps);
 类似于Vue中的computed计算属性。
 
 ```
-// 使用 userMemo 缓存计算的结果
+// 使用 useMemo 缓存计算的结果
 const usersToShow = useMemo(() => {
     if (!users) return null;
     return users.data.filter((user) => {
-      return user.first_name.includes(searchKey));
-    }
+      return user.first_name.includes(searchKey);
+    });
   }, [users, searchKey]);
 ```
 除了避免重复计算之外，useMemo 还有一个很重要的好处：避免子组件的重复渲染。
@@ -251,7 +309,7 @@ function TextInputWithFocusButton() {
   );
 }
 ```
-Starting in React 19, you can now access ref as a prop for function components:
+Starting in React 19, you can now access ref as a prop for function components（React 19 起不再需要 `forwardRef` 了）:
 ```jsx
 function MyInput({placeholder, ref}) {
   return <input placeholder={placeholder} ref={ref} />
@@ -289,7 +347,21 @@ demo见context
 ---
 
 ## Hooks和class
-hooks和class一些生命周期的关系
+
+### API 对照
+| Hooks | Class 等价物 |
+| --- | --- |
+| `useState` | `this.state` + `this.setState` |
+| `useReducer` | 无直接对应，思路接近 redux |
+| `useRef` | 实例属性 `this.xxx`（跨渲染保留、不触发渲染） |
+| `useContext` | `static contextType` / `<Context.Consumer>` |
+| `useMemo` / `useCallback` | 无内建等价物，类组件里要靠 `shouldComponentUpdate` / `PureComponent` 控制 |
+| `React.memo` | `shouldComponentUpdate` / `PureComponent` |
+| `useLayoutEffect` | `componentDidMount` + `componentDidUpdate`（同步，绘制前） |
+| `useEffect` | `componentDidMount` + `componentDidUpdate`（异步，绘制后） |
+| `useImperativeHandle` | 父组件通过 ref 拿到子组件实例上的方法 |
+
+### 生命周期的关系
 ```jsx
 useEffect(() => {
   // componentDidMount + componentDidUpdate
@@ -331,18 +403,14 @@ Class 组件中还有其它一些比较少用的方法，比如 getSnapshotBefor
 比如 useState 这个 Hook，接收的参数就是定义的 State 初始值。
 而在过去的类组件中，你通常需要在构造函数中直接设置 this.state ，也就是设置某个值来完成初始化。
 
-虽然没有直接的机制可以做到这一点，但是利用 useRef 这个 Hook，我们可以实现一个 useSingleton 这样的一次性执行某段代码的自定义 Hook:
+虽然没有和一个构造函数完全对应的 API，但用 `useEffect` 配合空依赖数组就能表达"只在挂载时执行一次"：
+
 ```jsx
 // 创建一个自定义 Hook 用于执行一次性代码
-function useSingleton(callBack) {
-  // useRef(false) 创建了一个 { current: false } 的对象。这个对象的 current 属性可以在组件的不同渲染周期之间保持状态。
-  const called = useRef(false);
-  // 如果已经执行过，则直接返回
-  if (called.current) return;
-  // 第一次调用时直接执行
-  callBack();
-  // 设置标记为已执行过
-  called.current = true;
+function useSingleton(callback) {
+  useEffect(() => {
+    callback();
+  }, []);
 }
 
 
@@ -358,9 +426,14 @@ const MyComp = () => {
   );
 };
 ```
-- 初始状态：当组件第一次挂载时，called.current 被设置为 false。
-- 首次执行：由于 called.current 为 false，所以 callback 会被调用一次，然后将 called.current 设置为 true。
-- 后续渲染：在接下来的每次渲染过程中，虽然 useSingleton Hook 会再次运行，但 called.current 已经是 true 了，所以 callback 不会被再次调用。
+
+> 为什么不用 `useRef` 在 render 阶段直接调用 callback？因为 **render 阶段必须是纯粹的**：并发渲染可能丢弃这次 render，StrictMode 在开发环境还会故意重跑组件函数，副作用写在 render 里既不可靠也不被 React 保证。写在 effect 里才是 React 认可的做法。
+>
+> 代价是：开发环境的 StrictMode 下 effect 会执行 setup → cleanup → setup 两次，这是 React 故意用来暴露"清理逻辑没写对"的机制，生产构建不会有这个问题。
+
+- 初始状态：组件挂载并 commit 后，effect 被调度执行，callback 被调用一次。
+- 后续更新：因为依赖数组为空，依赖项永远不变，effect 不会再次执行。
+- 组件卸载：effect 返回的清理函数（如果有）会在卸载前执行。
 
 可以看到，自定义 Hooks 的两个特点：
 - 名字一定是以 use 开头的函数，这样 React 才能够知道这个函数是一个 Hook；
@@ -382,7 +455,17 @@ Hooks 是逻辑重用的第一选择。
 而一旦涉及 UI 表现逻辑的重用，就有些力不从心了，而这正是 render props 擅长的地方。
 所以，即使有了 Hooks，我们也要掌握 render props 这个设计模式的用法， 见CounterRenderProps.jsx
 
-另外可参考react-use三方库，是 react 37.2k star 的自定义 hooks库。
+React 19 新增的 `use` Hook 可以直接在渲染阶段读取 Promise 或 Context，进一步减少了"数据获取"和"渲染"之间的耦合。详见 [19新增Hooks.md](./19新增Hooks.md)。
+
+另外可参考 react-use 三方库，是一个 star 数很高的自定义 hooks 库。
+
+### 相关笔记
+- [React渲染流程.md](./React渲染流程.md) —— Render / Commit 两阶段，以及什么时候会触发 Render
+- [18新增Hooks.md](./18新增Hooks.md) —— React 18 新增：useTransition、useDeferredValue、useId、useSyncExternalStore、useInsertionEffect
+- [19新增Hooks.md](./19新增Hooks.md) —— React 19 新增：useActionState、useOptimistic、useFormStatus、use
+- [useReducer.md](./useReducer.md) —— useReducer
+- [useImperativeHandle.md](./useImperativeHandle.md) —— 把实例方法暴露给父组件
+- [hooks浅比较(memo).md](./hooks浅比较(memo).md) —— React.memo 与浅比较
 
 ---
 
@@ -391,7 +474,29 @@ Hooks 是逻辑重用的第一选择。
 npm install eslint-plugin-react-hooks --save-dev
 yarn add eslint-plugin-react-hooks --save-dev
 ```
-然后eslint配置文件中加入：
+
+ESLint 9 起默认使用 flat config，写在 `eslint.config.js` 里：
+
+```js
+import reactHooks from 'eslint-plugin-react-hooks';
+
+export default [
+  {
+    files: ['**/*.{js,jsx,ts,tsx}'],
+    plugins: {
+      'react-hooks': reactHooks,
+    },
+    rules: {
+      // 检查 Hooks 的使用规则
+      'react-hooks/rules-of-hooks': 'error',
+      // 检查依赖项的声明
+      'react-hooks/exhaustive-deps': 'warn',
+    },
+  },
+];
+```
+
+如果项目还在用旧的 `.eslintrc` 格式，则加入：
 ```json
 {
   "plugins": [
