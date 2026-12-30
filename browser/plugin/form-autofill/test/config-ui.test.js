@@ -269,6 +269,38 @@ describe('openConfigUI - selector 编辑器', () => {
     expect(root.querySelector('.toast.warn')).toBeFalsy();
   });
 
+  it('selector 编辑器包含拾取元素按钮和 label 文本兜底输入', () => {
+    openConfigUI();
+    const root = getUiRoot();
+    root.querySelectorAll('.tabs button')[1].click();
+    root.querySelectorAll('.list-item')[0].click();
+    root.querySelector('input[data-field="selector"]').click();
+
+    expect(root.querySelector('[data-role="pick"]')).toBeTruthy();
+    expect(root.querySelector('[data-role="label-text"]')).toBeTruthy();
+  });
+
+  it('保存 labelText 到配置并回显到 selector title', () => {
+    openConfigUI();
+    const root = getUiRoot();
+    root.querySelectorAll('.tabs button')[1].click();
+    root.querySelectorAll('.list-item')[0].click();
+    root.querySelector('input[data-field="selector"]').click();
+
+    const labelInput = root.querySelector('[data-role="label-text"]');
+    labelInput.value = '用户名';
+    root.querySelector('[data-role="save"]').click();
+
+    const sel = root.querySelector('input[data-field="selector"]');
+    expect(sel.title).toMatch(/label 兜底：用户名/);
+
+    root.querySelector('[data-act="save"]').click();
+    const saved = JSON.parse(localStorage.getItem('form_autofill_config_v3'));
+    const fields =
+      saved.PAGE_CONFIGS[0].profiles.default.fields;
+    expect(fields[0].labelText).toBe('用户名');
+  });
+
   it('点击遮罩关闭编辑器', () => {
     openConfigUI();
     const root = getUiRoot();
@@ -306,12 +338,12 @@ describe('openConfigUI - selector 编辑器', () => {
     root.querySelectorAll('.list-item')[0].click();
     root.querySelector('input[data-field="selector"]').click();
 
-    const ta = root.querySelector('[data-role="selector-textarea"]');
-    ta.focus();
+    const first = root.querySelector('[data-role="pick"]');
+    first.focus();
 
-    // 在第一个 focusable（textarea）按 Shift+Tab 应被拦截
+    // 在第一个 focusable（拾取按钮）按 Shift+Tab 应被拦截
     const ev = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
-    ta.dispatchEvent(ev);
+    first.dispatchEvent(ev);
     expect(ev.defaultPrevented).toBe(true);
   });
 
@@ -412,8 +444,11 @@ describe('openConfigUI - 全局设置显示 profile 切换快捷键', () => {
     // 默认在 global tab
     const body = root.querySelector('.body');
     expect(body.textContent).toMatch(/切换 profile 快捷键/);
-    // DEFAULT_CONFIG.SHORTCUT_PROFILE_SWITCH 是 shift+meta+P，platform 非 Mac 时显示 "Meta+Shift+P"
-    expect(body.textContent).toMatch(/Shift\+P|Ctrl|Alt|Meta|Cmd/);
+    const recorder = body.querySelector(
+      '[data-shortcut-recorder="SHORTCUT_PROFILE_SWITCH"]'
+    );
+    expect(recorder).not.toBeNull();
+    expect(recorder.value).toMatch(/Shift\+P/);
   });
 });
 

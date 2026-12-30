@@ -18,6 +18,18 @@ import {
 } from './config-storage.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { FIELD_TYPES, getDefaultValueByType, getFieldTypeLabel } from './config-types.js';
+import {
+  detectPlatform,
+  formatShortcutLabel,
+  shortcutFromEvent,
+  validateShortcut,
+} from './shortcuts.js';
+import {
+  generateSelectorCandidates,
+  getLabelTextForElement,
+  recommendFieldType,
+} from './selector-generator.js';
+import { pickElementFromPage } from './element-picker.js';
 
 const STYLES = `
 * { box-sizing: border-box; }
@@ -176,9 +188,49 @@ const STYLES = `
 .selector-modal .actions {
   display: flex; gap: 8px; justify-content: flex-end;
 }
+.selector-toolbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.selector-candidates {
+  display: flex; flex-direction: column; gap: 4px;
+  max-height: 170px; overflow: auto;
+  padding: 8px; border: 1px solid #e4e7ed; border-radius: 4px; background: #fafafa;
+}
+.candidate-item {
+  display: flex; align-items: center; gap: 8px; cursor: pointer;
+  padding: 4px 6px; border-radius: 3px; font-size: 12px;
+}
+.candidate-item:hover { background: #ecf5ff; }
+.candidate-item input { margin: 0; }
+.candidate-item code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #303133; word-break: break-all;
+}
+.candidate-meta { color: #909399; font-size: 11px; white-space: nowrap; }
+.selector-modal .form-row { margin: 0; }
+.selector-modal .form-row input[type=text] {
+  flex: 1; padding: 6px 10px; border: 1px solid #dcdfe6; border-radius: 4px;
+  font-size: 13px; box-sizing: border-box;
+}
 
 .shortcut-group { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .shortcut-group label { width: auto; display: inline-flex; align-items: center; gap: 4px; }
+
+.shortcut-recorder {
+  cursor: pointer !important;
+  background: #fafbfc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-size: 12px !important;
+}
+.shortcut-recorder:hover { border-color: #409eff; background: #ecf5ff; }
+.shortcut-recorder.recording {
+  border-color: #409eff !important;
+  background: #ecf5ff !important;
+  color: #409eff;
+}
+.shortcut-warning { margin-top: 4px; }
+.shortcut-warning.warn { color: #e6a23c; }
+.shortcut-warning.error { color: #f56c6c; }
 
 .toast {
   position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
@@ -187,6 +239,7 @@ const STYLES = `
 }
 .toast.error { background: #f56c6c; }
 .toast.success { background: #67c23a; }
+.toast.warn { background: #e6a23c; }
 `;
 
 /**
@@ -210,6 +263,8 @@ export function openConfigUI() {
     activeTab: 'global',
     // UI 当前编辑的 profile 索引（按对象 key 顺序），按 pageIdx 缓存
     activeProfileIndexByPage: {},
+    // 正在录制快捷键的配置路径（如 SHORTCUT / SHORTCUT_PROFILE_SWITCH）
+    recordingShortcut: null,
   };
 
   function getPageProfileKeys(page) {
@@ -232,25 +287,6 @@ export function openConfigUI() {
 
   function setEditingProfileIndex(pageIdx, idx) {
     state.activeProfileIndexByPage[pageIdx] = idx;
-  }
-
-  function isMacPlatform() {
-    // navigator.platform 已废弃；优先用 User-Agent Client Hints，回退到 UA 字符串
-    const uaDataPlatform = navigator.userAgentData?.platform;
-    if (uaDataPlatform) return uaDataPlatform.toLowerCase().includes('mac');
-    const ua = navigator.userAgent || '';
-    return /macintosh|mac os x/i.test(ua);
-  }
-
-  function formatShortcutLabel(s) {
-    if (!s || !s.key) return '（未设置）';
-    const parts = [];
-    if (s.ctrl) parts.push('Ctrl');
-    if (s.alt) parts.push('Alt');
-    if (s.shift) parts.push('Shift');
-    if (s.meta) parts.push(isMacPlatform() ? 'Cmd' : 'Meta');
-    parts.push(String(s.key).toUpperCase());
-    return parts.join('+');
   }
 
   const host = document.createElement('div');
@@ -301,39 +337,30 @@ export function openConfigUI() {
     }
   }
 
+  function renderShortcutRow(cfg, label, path, description) {
+    const shortcut = getPath(cfg, path);
+    const v = validateShortcut(shortcut, detectPlatform());
+    const hintText = v.message || description;
+    return `
+      <div class="form-row" style="align-items:flex-start">
+        <label>${escapeHtml(label)}</label>
+        <div style="flex:1">
+          <input type="text" readonly class="shortcut-recorder" data-shortcut-recorder="${path}" value="${escapeAttr(formatShortcutLabel(shortcut))}" title="点击后按下新的组合键；Backspace 清空（禁用）"/>
+          <div class="hint shortcut-warning ${v.level === 'warn' ? 'warn' : ''}" data-shortcut-warning="${path}">${escapeHtml(hintText)}</div>
+        </div>
+      </div>
+    `;
+  }
+
   function renderGlobal(cfg) {
-    const s = cfg.SHORTCUT || {};
-    const switchLabel = formatShortcutLabel(cfg.SHORTCUT_PROFILE_SWITCH);
     return `
       <div class="form-row">
         <label>页面加载自动填充</label>
         <label style="width:auto"><input type="checkbox" data-bind="AUTO_FILL_ON_LOAD" ${cfg.AUTO_FILL_ON_LOAD ? 'checked' : ''}/> 开启后等待元素出现自动填</label>
       </div>
-      <div class="form-row">
-        <label>快捷键触发键</label>
-        <input type="text" data-bind="SHORTCUT.key" value="${escapeAttr(s.key || '')}" maxlength="1" style="width:60px;text-transform:uppercase"/>
-        <span class="hint">单个字母（A-Z）</span>
-      </div>
-      <div class="form-row">
-        <label>修饰键</label>
-        <div class="shortcut-group">
-          <label><input type="checkbox" data-bind="SHORTCUT.ctrl" ${s.ctrl ? 'checked' : ''}/> Ctrl</label>
-          <label><input type="checkbox" data-bind="SHORTCUT.alt" ${s.alt ? 'checked' : ''}/> Alt</label>
-          <label><input type="checkbox" data-bind="SHORTCUT.shift" ${s.shift ? 'checked' : ''}/> Shift</label>
-          <label><input type="checkbox" data-bind="SHORTCUT.meta" ${s.meta ? 'checked' : ''}/> Meta (Cmd/Win)</label>
-        </div>
-      </div>
-      <div class="form-row">
-        <label>说明</label>
-        <span class="hint">快捷键在输入框聚焦时不触发，避免误触。</span>
-      </div>
-      <div class="form-row" style="align-items:flex-start">
-        <label>切换 profile 快捷键</label>
-        <div style="flex:1">
-          <code style="font-size:13px;padding:4px 8px;background:#f5f7fa;border-radius:4px">${escapeHtml(switchLabel)}</code>
-          <span class="hint" style="display:block;margin-top:4px">同一页面有 ≥2 个 profile 时，按该快捷键循环切到下一个 profile（运行时激活态）。生效需在源码 / <code>window.__AUTOFILL_CONFIG__</code> 里修改 <code>SHORTCUT_PROFILE_SWITCH</code>。</span>
-        </div>
-      </div>
+      ${renderShortcutRow(cfg, '快捷键触发键', 'SHORTCUT', '输入框聚焦时不触发；点击后按下新的组合键，Backspace 清空（禁用）')}
+      ${renderShortcutRow(cfg, '切换 profile 快捷键', 'SHORTCUT_PROFILE_SWITCH', '同一页面有 ≥2 个 profile 时循环切到下一个；输入框聚焦时也可用')}
+      ${renderShortcutRow(cfg, '打开配置页快捷键', 'SHORTCUT_OPEN_CONFIG', '点击后按下新的组合键；Backspace 清空（禁用）')}
     `;
   }
 
@@ -451,7 +478,10 @@ export function openConfigUI() {
     ).join('');
     // selector 的 title：优先用 type 的用法提示（hover 看完整说明），
     // 没提示时回退到 "点击展开编辑"。行内的 hint div 已去掉以释放列宽。
-    const selectorTitle = valueHint(type) || '点击展开编辑';
+    const baseTitle = valueHint(type) || '点击展开编辑';
+    const selectorTitle = field.labelText
+      ? `${baseTitle}（label 兜底：${field.labelText}）`
+      : baseTitle;
     return `
       <tr data-field-row="${fieldIdx}">
         <td class="type-col">
@@ -543,6 +573,14 @@ export function openConfigUI() {
     registeredListeners.push({ target, type, handler, opts });
   }
 
+  function off(target, type, handler, opts) {
+    target.removeEventListener(type, handler, opts);
+    const idx = registeredListeners.findIndex(
+      (l) => l.target === target && l.type === type && l.handler === handler
+    );
+    if (idx >= 0) registeredListeners.splice(idx, 1);
+  }
+
   function showToast(text, type = '') {
     const t = document.createElement('div');
     t.className = `toast ${type}`;
@@ -560,6 +598,105 @@ export function openConfigUI() {
     if (!s) return false;
     const trimmed = s.trim();
     return /^<[a-zA-Z!]/.test(trimmed) || /^<\/[a-zA-Z]/.test(trimmed);
+  }
+
+  function updateShortcutHint(path) {
+    const hint = shadow.querySelector(`[data-shortcut-warning="${path}"]`);
+    if (!hint) return;
+    const v = validateShortcut(getPath(state.config, path), detectPlatform());
+    hint.textContent = v.message || '点击后按下新的组合键；Backspace 清空（禁用）';
+    hint.classList.toggle('warn', v.level === 'warn');
+    hint.classList.toggle('error', v.level === 'error');
+  }
+
+  function stopShortcutRecording() {
+    const path = state.recordingShortcut;
+    if (!path) return;
+    const input = shadow.querySelector(`[data-shortcut-recorder="${path}"]`);
+    if (input) {
+      input.classList.remove('recording');
+      input.value = formatShortcutLabel(getPath(state.config, path));
+    }
+    state.recordingShortcut = null;
+    updateShortcutHint(path);
+  }
+
+  function bindShortcutRecorder() {
+    on(shadow, 'click', (e) => {
+      const input = e.target.closest?.('[data-shortcut-recorder]');
+      if (!input) return;
+      const path = input.dataset.shortcutRecorder;
+      if (state.recordingShortcut && state.recordingShortcut !== path) {
+        stopShortcutRecording();
+      }
+      state.recordingShortcut = path;
+      input.classList.add('recording');
+      input.value = '按下组合键…';
+      input.focus();
+    });
+
+    on(
+      shadow,
+      'keydown',
+      (e) => {
+        const path = state.recordingShortcut;
+        if (!path) return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        if (e.key === 'Escape') {
+          stopShortcutRecording();
+          return;
+        }
+        if (e.key === 'Backspace' || e.key === 'Delete') {
+          const empty = { key: '', code: '', ctrl: false, alt: false, shift: false, meta: false };
+          setPath(state.config, path, empty);
+          state.recordingShortcut = null;
+          const input = shadow.querySelector(`[data-shortcut-recorder="${path}"]`);
+          if (input) {
+            input.classList.remove('recording');
+            input.value = formatShortcutLabel(empty);
+          }
+          updateShortcutHint(path);
+          return;
+        }
+        if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock'].includes(e.key)) {
+          return;
+        }
+
+        const sc = shortcutFromEvent(e);
+        if (!sc) return;
+        const v = validateShortcut(sc, detectPlatform());
+        if (!v.ok) {
+          showToast(v.message, 'error');
+          const hint = shadow.querySelector(`[data-shortcut-warning="${path}"]`);
+          if (hint) {
+            hint.textContent = v.message;
+            hint.classList.add('error');
+          }
+          return;
+        }
+        setPath(state.config, path, sc);
+        state.recordingShortcut = null;
+        const input = shadow.querySelector(`[data-shortcut-recorder="${path}"]`);
+        if (input) {
+          input.classList.remove('recording');
+          input.value = formatShortcutLabel(sc);
+        }
+        updateShortcutHint(path);
+        if (v.level === 'warn') showToast(v.message, 'warn');
+      },
+      true
+    );
+
+    on(shadow, 'focusout', (e) => {
+      if (
+        state.recordingShortcut &&
+        e.target?.dataset?.shortcutRecorder === state.recordingShortcut
+      ) {
+        stopShortcutRecording();
+      }
+    });
   }
 
   function bindGlobal() {
@@ -855,95 +992,209 @@ export function openConfigUI() {
   }
 
   function openSelectorEditor(triggerInput) {
-  if (!triggerInput) return;
-  const pi = triggerInput.dataset.pi;
-  const fi = triggerInput.dataset.fi;
-  const overlay = document.createElement('div');
-  overlay.className = 'selector-overlay';
-  const initial = triggerInput.value || '';
-  overlay.innerHTML = `
-    <div class="selector-modal" role="dialog" aria-label="编辑 CSS 选择器">
-      <h3>编辑 CSS 选择器</h3>
-      <textarea data-role="selector-textarea" spellcheck="false" autocomplete="off"></textarea>
-      <div class="hint">支持换行；保存后会写回表格行。Cmd/Ctrl+Enter 保存，Esc 取消。</div>
-      <div class="actions">
-        <button type="button" class="btn" data-role="cancel">取消</button>
-        <button type="button" class="btn primary" data-role="save">保存</button>
+    if (!triggerInput) return;
+    const pi = Number(triggerInput.dataset.pi);
+    const fi = Number(triggerInput.dataset.fi);
+    const page = state.config.PAGE_CONFIGS[pi];
+    const profileKey = getEditingProfileKey(pi);
+    const field = page?.profiles?.[profileKey]?.fields?.[fi];
+    const initial = triggerInput.value || '';
+    const initialLabel = field?.labelText || '';
+
+    const overlay = document.createElement('div');
+    overlay.className = 'selector-overlay';
+    overlay.innerHTML = `
+      <div class="selector-modal" role="dialog" aria-label="编辑 CSS 选择器">
+        <h3>编辑 CSS 选择器</h3>
+        <div class="selector-toolbar">
+          <button type="button" class="btn sm" data-role="pick">🎯 拾取页面元素</button>
+          <span class="hint">点击页面元素自动生成候选选择器并推荐 type</span>
+        </div>
+        <div class="selector-candidates" data-role="candidates" style="display:none"></div>
+        <textarea data-role="selector-textarea" spellcheck="false" autocomplete="off"></textarea>
+        <div class="hint">支持换行；保存后写回表格行。Cmd/Ctrl+Enter 保存，Esc 取消。</div>
+        <div class="form-row">
+          <label style="width:120px">Label 文本兜底</label>
+          <input type="text" data-role="label-text" value="${escapeAttr(initialLabel)}" placeholder="可选：selector 找不到元素时按表单 label 文本定位"/>
+        </div>
+        <div class="hint" data-role="type-hint"></div>
+        <div class="actions">
+          <button type="button" class="btn" data-role="cancel">取消</button>
+          <button type="button" class="btn primary" data-role="save">保存</button>
+        </div>
       </div>
-    </div>
-  `;
-  const ta = overlay.querySelector('[data-role="selector-textarea"]');
-  ta.value = initial;
-  shadow.appendChild(overlay);
-  requestAnimationFrame(() => {
-    ta.focus();
-    ta.setSelectionRange(initial.length, initial.length);
-  });
+    `;
+    const ta = overlay.querySelector('[data-role="selector-textarea"]');
+    const labelInput = overlay.querySelector('[data-role="label-text"]');
+    const candidatesBox = overlay.querySelector('[data-role="candidates"]');
+    const typeHint = overlay.querySelector('[data-role="type-hint"]');
+    const pickBtn = overlay.querySelector('[data-role="pick"]');
+    ta.value = initial;
+    shadow.appendChild(overlay);
+    requestAnimationFrame(() => {
+      ta.focus();
+      ta.setSelectionRange(initial.length, initial.length);
+    });
 
-  const close = () => {
-    overlay.remove();
-    // 同步移除 keydown 监听（外层 closeUI 也会再清一次 registeredListeners，幂等）
-    document.removeEventListener('keydown', onKey, true);
-  };
-  const onSave = () => {
-    const newVal = ta.value;
-    triggerInput.value = newVal;
-    triggerInput.dispatchEvent(new Event('input', { bubbles: true }));
-    close();
-  };
-  const onCancel = () => close();
+    let pendingType = null;
+    let picking = false;
+    let closed = false;
 
-  const focusables = () => Array.from(
-    overlay.querySelectorAll(
-      'textarea, button, [href], input, select, [tabindex]:not([tabindex="-1"])'
-    )
-  ).filter((el) => !el.hasAttribute('disabled'));
-
-  const onKey = (e) => {
-    if (e.key !== 'Tab') return;
-    // 焦点陷阱：把 Tab 圈在 modal 内
-    // 用 e.target 比 activeElement 更可靠：shadow DOM 里 document.activeElement
-    // 返回的是 shadow host，不是 host 内部的元素
-    const items = focusables();
-    if (items.length === 0) return;
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (e.shiftKey && e.target === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && e.target === last) {
-      e.preventDefault();
-      first.focus();
+    function close() {
+      if (closed) return;
+      closed = true;
+      overlay.remove();
+      // 提前移除 modal 作用域监听，避免每次打开/关闭累积
+      off(shadow, 'keydown', onKey, true);
+      off(document, 'keydown', onDocKey, true);
     }
-  };
 
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) onCancel();
-    const btn = e.target.closest('[data-role]');
-    if (!btn) return;
-    const role = btn.dataset.role;
-    if (role === 'save') onSave();
-    else if (role === 'cancel') onCancel();
-  });
-  // 监听器挂在 shadow root 而非 document：shadow 内部元素的 keydown 在真实浏览器
-  // 会冒泡到 document，但 happy-dom 不模拟该行为（composed path），挂 document 会
-  // 导致测试里 dispatch 不到。在真实浏览器里 shadow 内部的 keydown 仍能被 document
-  // 上的 cmd+enter / esc 监听器兜底（外层拦截 main UI 的快捷键），shadow root
-  // 上的监听器只处理 modal 内的 Tab 陷阱 —— 互不冲突。
-  on(shadow, 'keydown', onKey, true);
-  // Esc/Cmd+Enter 保留在 document 上，避免与外层快捷键冲突
-  on(document, 'keydown', (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      onCancel();
-    } else if ((e.metaKey || e.ctrlKey) && (e.key || '').toLowerCase() === 'enter') {
-      e.preventDefault();
-      e.stopPropagation();
-      onSave();
+    function renderCandidates(el) {
+      const candidates = generateSelectorCandidates(el);
+      if (candidates.length === 0) {
+        candidatesBox.style.display = 'block';
+        candidatesBox.innerHTML =
+          '<div class="hint">无法生成唯一 CSS 选择器；可填写下方 Label 文本兜底后保存。</div>';
+        ta.value = '';
+        return candidates;
+      }
+      candidatesBox.style.display = 'flex';
+      const groupName = `cand-${Date.now()}`;
+      candidatesBox.innerHTML = candidates
+        .map(
+          (c, i) => `
+          <label class="candidate-item">
+            <input type="radio" name="${groupName}" value="${escapeAttr(c.selector)}" ${i === 0 ? 'checked' : ''}/>
+            <code>${escapeHtml(c.selector)}</code>
+            <span class="candidate-meta">${escapeHtml(c.label)} · 匹配 ${c.matchCount} 个</span>
+          </label>
+        `
+        )
+        .join('');
+      ta.value = candidates[0].selector;
+      return candidates;
     }
-  }, true);
-}
+
+    async function onPick() {
+      if (picking) return;
+      picking = true;
+      pickBtn.disabled = true;
+      const prevDisplay = host.style.display;
+      host.style.display = 'none';
+      const fab = document.querySelector('[data-autofill-fab]');
+      const prevFabDisplay = fab ? fab.style.display : '';
+      if (fab) fab.style.display = 'none';
+      let el = null;
+      try {
+        el = await pickElementFromPage();
+      } finally {
+        host.style.display = prevDisplay;
+        if (fab) fab.style.display = prevFabDisplay;
+        pickBtn.disabled = false;
+        picking = false;
+      }
+      if (!el || closed) return;
+
+      renderCandidates(el);
+      const recommended = recommendFieldType(el);
+      pendingType = recommended || null;
+      typeHint.textContent = recommended
+        ? `已自动识别 type：${getFieldTypeLabel(recommended)}（保存后应用到表格，可再手动修改）`
+        : '未识别到特殊组件类型，保持当前 type';
+      labelInput.value = getLabelTextForElement(el);
+    }
+
+    function onSave() {
+      const newVal = ta.value;
+      const labelVal = labelInput.value.trim();
+      if (field) {
+        field.selector = newVal;
+        if (labelVal) field.labelText = labelVal;
+        else delete field.labelText;
+      }
+      triggerInput.value = newVal;
+      triggerInput.dispatchEvent(new Event('input', { bubbles: true }));
+      const baseTitle = valueHint(field?.type || 'input') || '点击展开编辑';
+      triggerInput.title = labelVal
+        ? `${baseTitle}（label 兜底：${labelVal}）`
+        : baseTitle;
+
+      let typeChanged = false;
+      if (field && pendingType && field.type !== pendingType) {
+        field.type = pendingType;
+        field.value = getDefaultValueByType(pendingType);
+        typeChanged = true;
+      }
+      close();
+      if (typeChanged) {
+        render();
+        showToast(`已自动识别 type：${getFieldTypeLabel(pendingType)}`, 'success');
+      }
+    }
+    const onCancel = () => close();
+
+    const focusables = () =>
+      Array.from(
+        overlay.querySelectorAll(
+          'textarea, button, [href], input, select, [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((el) => !el.hasAttribute('disabled'));
+
+    function onKey(e) {
+      if (e.key !== 'Tab') return;
+      // 焦点陷阱：把 Tab 圈在 modal 内
+      // 用 e.target 比 activeElement 更可靠：shadow DOM 里 document.activeElement
+      // 返回的是 shadow host，不是 host 内部的元素
+      const items = focusables();
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && e.target === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && e.target === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+
+    function onDocKey(e) {
+      if (picking) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onCancel();
+      } else if ((e.metaKey || e.ctrlKey) && (e.key || '').toLowerCase() === 'enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        onSave();
+      }
+    }
+
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) onCancel();
+      const btn = e.target.closest('[data-role]');
+      if (!btn) return;
+      const role = btn.dataset.role;
+      if (role === 'save') onSave();
+      else if (role === 'cancel') onCancel();
+      else if (role === 'pick') onPick();
+    });
+    overlay.addEventListener('change', (e) => {
+      const radio = e.target;
+      if (radio && radio.type === 'radio' && radio.name.startsWith('cand-')) {
+        ta.value = radio.value;
+      }
+    });
+    // 监听器挂在 shadow root 而非 document：shadow 内部元素的 keydown 在真实浏览器
+    // 会冒泡到 document，但 happy-dom 不模拟该行为（composed path），挂 document 会
+    // 导致测试里 dispatch 不到。在真实浏览器里 shadow 内部的 keydown 仍能被 document
+    // 上的 cmd+enter / esc 监听器兜底（外层拦截 main UI 的快捷键），shadow root
+    // 上的监听器只处理 modal 内的 Tab 陷阱 —— 互不冲突。
+    on(shadow, 'keydown', onKey, true);
+    // Esc/Cmd+Enter 保留在 document 上，避免与外层快捷键冲突
+    on(document, 'keydown', onDocKey, true);
+  }
 
 function onTest() {
     // 临时把当前 UI 内配置应用到 window，再触发填充
@@ -1005,6 +1256,16 @@ function onTest() {
 
   // ---------- 工具 ----------
 
+  function getPath(obj, path) {
+    const keys = path.split('.');
+    let cur = obj;
+    for (const k of keys) {
+      if (cur == null || typeof cur !== 'object') return undefined;
+      cur = cur[k];
+    }
+    return cur;
+  }
+
   function setPath(obj, path, value) {
     const keys = path.split('.');
     let cur = obj;
@@ -1030,6 +1291,7 @@ function onTest() {
   render();
   bindTabs();
   bindGlobal();
+  bindShortcutRecorder();
   bindActions();
   bindSelectorEditor();
 

@@ -5,7 +5,12 @@
 import { fillers } from './fillers/index.js';
 import { findMatchingConfig } from './matchers.js';
 import { resolveConfig } from './config.js';
-import { querySelectorSafe } from './dom-utils.js';
+import { resolveFieldElement } from './field-resolver.js';
+import {
+  formatShortcutLabel,
+  matchShortcut,
+  normalizeShortcut,
+} from './shortcuts.js';
 import {
   getActiveProfile,
   setActiveProfile,
@@ -57,7 +62,7 @@ function getActiveFields(page) {
  * @returns {Promise<boolean>}
  */
 export async function tryFill(item) {
-  const el = querySelectorSafe(document, item.selector);
+  const el = resolveFieldElement(item);
   if (!el) return false;
   if (isFilled(el)) return false;
 
@@ -185,7 +190,7 @@ async function fillOnce(profileOverride, clearMarks) {
   // 的目的就是再填一次当前 profile 的字段）
   if (clearMarks) {
     fields.forEach((item) => {
-      const el = querySelectorSafe(document, item.selector);
+      const el = resolveFieldElement(item);
       if (el) clearFilled(el);
     });
   }
@@ -238,7 +243,7 @@ export function autoFillIfEnabled() {
   const isAllFilled = (fields) =>
     fields.length > 0 &&
     fields.every((item) => {
-      const el = querySelectorSafe(document, item.selector);
+      const el = resolveFieldElement(item);
       return !!el && isFilled(el);
     });
 
@@ -281,107 +286,102 @@ export function autoFillIfEnabled() {
 }
 
 /**
- * 设置快捷键监听（多次调用会替换旧的）
+ * 快捷键监听通用注册器（多次调用会替换旧的，避免配置更新后累加）
+ * - 走捕获阶段，命中后阻止页面继续处理
+ * - 忽略 e.repeat，避免长按连续触发
+ * - 配置页内部不触发页面级快捷键
  */
-let shortcutHandler = null;
-let shortcutLoggedKey = null;
+const shortcutHandlers = new Map();
+const shortcutLoggedKeys = new Map();
 
-export function setupShortcut() {
-  if (shortcutHandler) {
-    window.removeEventListener('keydown', shortcutHandler);
-    shortcutHandler = null;
+function isEditableTarget(target) {
+  const tag = (target && target.tagName) || '';
+  return tag === 'INPUT' || tag === 'TEXTAREA' || !!target?.isContentEditable;
+}
+
+function isInsideConfigUI(e) {
+  const target = e.target;
+  if (target?.closest?.('[data-autofill-config-ui]')) return true;
+  const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+  return path.some(
+    (node) => node?.hasAttribute?.('data-autofill-config-ui')
+  );
+}
+
+function setupShortcutListener(configKey, handler, { allowInInput = false, label = '' } = {}) {
+  const existing = shortcutHandlers.get(configKey);
+  if (existing) {
+    window.removeEventListener('keydown', existing, true);
+    shortcutHandlers.delete(configKey);
   }
-  const { SHORTCUT } = resolveConfig();
-  const { key, ctrl, alt, shift, meta } = SHORTCUT;
-  const targetKey = (key || '').toUpperCase();
 
-  shortcutHandler = (e) => {
-    if ((e.key || '').toUpperCase() !== targetKey) return;
-    if (!!e.ctrlKey !== !!ctrl) return;
-    if (!!e.altKey !== !!alt) return;
-    if (!!e.shiftKey !== !!shift) return;
-    if (!!e.metaKey !== !!meta) return;
+  const shortcut = normalizeShortcut(resolveConfig()[configKey]);
+  if (!shortcut.key) return;
 
-    // 在可编辑元素中不触发，避免误触
-    const tag = (e.target && e.target.tagName) || '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) {
-      return;
-    }
+  const listener = (e) => {
+    if (e.repeat) return;
+    if (!matchShortcut(e, shortcut)) return;
+    if (isInsideConfigUI(e)) return;
+    if (!allowInInput && isEditableTarget(e.target)) return;
 
     e.preventDefault();
     e.stopPropagation();
-    // eslint-disable-next-line no-console
-    console.log('[自动填充] 快捷键触发填充');
-    executeFill();
+    if (typeof e.stopImmediatePropagation === 'function') {
+      e.stopImmediatePropagation();
+    }
+    handler(e);
   };
-  window.addEventListener('keydown', shortcutHandler);
+  window.addEventListener('keydown', listener, true);
+  shortcutHandlers.set(configKey, listener);
 
-  const comboKey = [
-    ctrl && 'Ctrl',
-    alt && 'Alt',
-    shift && 'Shift',
-    meta && 'Meta',
-    targetKey,
-  ]
-    .filter(Boolean)
-    .join('+');
-  if (comboKey !== shortcutLoggedKey) {
+  const comboKey = formatShortcutLabel(shortcut);
+  if (comboKey !== shortcutLoggedKeys.get(configKey)) {
     // eslint-disable-next-line no-console
-    console.log(`[自动填充] 快捷键已启用：${comboKey}`);
-    shortcutLoggedKey = comboKey;
+    console.log(`[自动填充] ${label}快捷键已启用：${comboKey}`);
+    shortcutLoggedKeys.set(configKey, comboKey);
   }
 }
 
 /**
- * profile 切换快捷键：循环切到下一个 profile
- * 复用填充快捷键的输入框忽略规则，避免输入时误触
- * 多次调用会替换旧的 handler（避免和配置更新后的累加触发冲突）
+ * 设置快捷键监听（多次调用会替换旧的）
  */
-let profileSwitchHandler = null;
-let profileSwitchLoggedKey = null;
+export function setupShortcut() {
+  setupShortcutListener(
+    'SHORTCUT',
+    () => {
+      // eslint-disable-next-line no-console
+      console.log('[自动填充] 快捷键触发填充');
+      executeFill();
+    },
+    { label: '' }
+  );
+}
 
+/**
+ * profile 切换快捷键：循环切到下一个 profile
+ * 输入框聚焦时也允许使用（方便在表单编辑中途切换）
+ */
 export function setupProfileSwitchShortcut() {
-  if (profileSwitchHandler) {
-    window.removeEventListener('keydown', profileSwitchHandler);
-    profileSwitchHandler = null;
-  }
-  const { SHORTCUT_PROFILE_SWITCH } = resolveConfig();
-  if (!SHORTCUT_PROFILE_SWITCH || !SHORTCUT_PROFILE_SWITCH.key) return;
-  const { key, ctrl, alt, shift, meta } = SHORTCUT_PROFILE_SWITCH;
-  const targetKey = (key || '').toUpperCase();
+  setupShortcutListener(
+    'SHORTCUT_PROFILE_SWITCH',
+    () => cycleProfile(),
+    { allowInInput: true, label: 'profile 切换' }
+  );
+}
 
-  profileSwitchHandler = (e) => {
-    if ((e.key || '').toUpperCase() !== targetKey) return;
-    if (!!e.ctrlKey !== !!ctrl) return;
-    if (!!e.altKey !== !!alt) return;
-    if (!!e.shiftKey !== !!shift) return;
-    if (!!e.metaKey !== !!meta) return;
-
-    const tag = (e.target && e.target.tagName) || '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) {
-      return;
-    }
-
-    e.preventDefault();
-    e.stopPropagation();
-    cycleProfile();
-  };
-  window.addEventListener('keydown', profileSwitchHandler);
-
-  const comboKey = [
-    ctrl && 'Ctrl',
-    alt && 'Alt',
-    shift && 'Shift',
-    meta && 'Meta',
-    targetKey,
-  ]
-    .filter(Boolean)
-    .join('+');
-  if (comboKey !== profileSwitchLoggedKey) {
-    // eslint-disable-next-line no-console
-    console.log(`[自动填充] profile 切换快捷键已启用：${comboKey}`);
-    profileSwitchLoggedKey = comboKey;
-  }
+/**
+ * 打开配置页快捷键
+ */
+export function setupConfigShortcut() {
+  setupShortcutListener(
+    'SHORTCUT_OPEN_CONFIG',
+    () => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('autofill:open-config'));
+      }
+    },
+    { label: '打开配置页' }
+  );
 }
 
 /**
@@ -415,11 +415,18 @@ export function cycleProfile() {
   // 清掉下一个 profile 各字段的填充标记，确保下次填充能应用新值
   const nextFields = config.profiles[next]?.fields || [];
   nextFields.forEach((item) => {
-    const el = querySelectorSafe(document, item.selector);
+    const el = resolveFieldElement(item);
     if (el) clearFilled(el);
   });
 
   // eslint-disable-next-line no-console
   console.log(`[自动填充] 切换 profile: ${config.name} → ${next}`);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('autofill:profile-changed', {
+        detail: { configName: config.name, profile: next },
+      })
+    );
+  }
   return { configName: config.name, profile: next };
 }

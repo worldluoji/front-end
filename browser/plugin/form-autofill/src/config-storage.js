@@ -2,7 +2,8 @@
  * 配置存储（localStorage）
  */
 
-import { DEFAULT_CONFIG } from './config.js';
+import { DEFAULT_CONFIG, LEGACY_DEFAULT_SHORTCUTS } from './config.js';
+import { normalizeShortcut } from './shortcuts.js';
 
 export const STORAGE_KEY = 'form_autofill_config_v3';
 export const PROFILE_STORAGE_KEY = 'form_autofill_active_profiles';
@@ -94,11 +95,20 @@ export function normalizeConfig(raw) {
       typeof raw.AUTO_FILL_ON_LOAD === 'boolean'
         ? raw.AUTO_FILL_ON_LOAD
         : base.AUTO_FILL_ON_LOAD,
-    SHORTCUT: { ...base.SHORTCUT, ...(raw.SHORTCUT || {}) },
-    SHORTCUT_PROFILE_SWITCH: {
-      ...base.SHORTCUT_PROFILE_SWITCH,
-      ...(raw.SHORTCUT_PROFILE_SWITCH || {}),
-    },
+    SHORTCUT: normalizeShortcut(
+      raw.SHORTCUT,
+      base.SHORTCUT,
+      LEGACY_DEFAULT_SHORTCUTS.SHORTCUT
+    ),
+    SHORTCUT_PROFILE_SWITCH: normalizeShortcut(
+      raw.SHORTCUT_PROFILE_SWITCH,
+      base.SHORTCUT_PROFILE_SWITCH,
+      LEGACY_DEFAULT_SHORTCUTS.SHORTCUT_PROFILE_SWITCH
+    ),
+    SHORTCUT_OPEN_CONFIG: normalizeShortcut(
+      raw.SHORTCUT_OPEN_CONFIG,
+      base.SHORTCUT_OPEN_CONFIG
+    ),
     PAGE_CONFIGS: Array.isArray(raw.PAGE_CONFIGS)
       ? raw.PAGE_CONFIGS.map((p) => normalizePage(p))
       : [],
@@ -119,6 +129,11 @@ function normalizeField(f) {
   if (typeof f?.parallelGroup === 'string') {
     const trimmed = f.parallelGroup.trim();
     if (trimmed) result.parallelGroup = trimmed;
+  }
+  // 可选：label 文本兜底（selector 找不到元素时按表单 label 定位）
+  if (typeof f?.labelText === 'string') {
+    const trimmed = f.labelText.trim();
+    if (trimmed) result.labelText = trimmed;
   }
   return result;
 }

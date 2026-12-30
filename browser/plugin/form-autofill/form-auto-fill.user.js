@@ -703,9 +703,152 @@
     return null;
   }
 
+  // src/shortcuts.js
+  function detectPlatform() {
+    var _a3;
+    if (typeof navigator === "undefined") return "other";
+    const uaDataPlatform = (_a3 = navigator.userAgentData) == null ? void 0 : _a3.platform;
+    if (uaDataPlatform) {
+      const p = uaDataPlatform.toLowerCase();
+      if (p.includes("mac")) return "mac";
+      if (p.includes("win")) return "windows";
+      return "other";
+    }
+    const ua = navigator.userAgent || "";
+    if (/macintosh|mac os x/i.test(ua)) return "mac";
+    if (/windows/i.test(ua)) return "windows";
+    return "other";
+  }
+  function deriveCode(key) {
+    const k = String(key || "").toUpperCase();
+    if (/^[A-Z]$/.test(k)) return `Key${k}`;
+    if (/^[0-9]$/.test(k)) return `Digit${k}`;
+    if (/^F([1-9]|1[0-2])$/.test(k)) return k;
+    return "";
+  }
+  function sameModifiers(a, b) {
+    return !!a.ctrl === !!b.ctrl && !!a.alt === !!b.alt && !!a.shift === !!b.shift && !!a.meta === !!b.meta;
+  }
+  function isLegacyShortcut(raw, legacy) {
+    if (!raw || !legacy) return false;
+    if (raw.code) return false;
+    if (String(raw.key || "").toUpperCase() !== String(legacy.key || "").toUpperCase()) {
+      return false;
+    }
+    return sameModifiers(raw, legacy);
+  }
+  function normalizeShortcut(raw, fallback, legacyDefault) {
+    const base = fallback || { key: "", ctrl: false, alt: false, shift: false, meta: false };
+    if (!raw || typeof raw !== "object") {
+      return { ...base, code: base.code || deriveCode(base.key) };
+    }
+    if (legacyDefault && isLegacyShortcut(raw, legacyDefault)) {
+      return { ...fallback, code: fallback.code || deriveCode(fallback.key) };
+    }
+    const key = raw.key == null ? base.key : String(raw.key).toUpperCase();
+    const merged = {
+      key,
+      code: raw.code != null ? String(raw.code) : deriveCode(key) || base.code || "",
+      ctrl: raw.ctrl == null ? !!base.ctrl : !!raw.ctrl,
+      alt: raw.alt == null ? !!base.alt : !!raw.alt,
+      shift: raw.shift == null ? !!base.shift : !!raw.shift,
+      meta: raw.meta == null ? !!base.meta : !!raw.meta
+    };
+    if (!merged.key) merged.code = "";
+    return merged;
+  }
+  function keyFromEvent(e) {
+    const code = e.code || "";
+    if (/^Key([A-Z])$/.test(code)) {
+      return { key: code.slice(3), code };
+    }
+    if (/^Digit([0-9])$/.test(code)) {
+      return { key: code.slice(5), code };
+    }
+    if (/^F([1-9]|1[0-2])$/.test(code)) {
+      return { key: code, code };
+    }
+    const rawKey = e.key || "";
+    if (rawKey.length === 1) {
+      const key = rawKey.toUpperCase();
+      return { key, code: deriveCode(key) || code };
+    }
+    return null;
+  }
+  function shortcutFromEvent(e) {
+    const parsed = keyFromEvent(e);
+    if (!parsed) return null;
+    return normalizeShortcut({
+      key: parsed.key,
+      code: parsed.code,
+      ctrl: !!e.ctrlKey,
+      alt: !!e.altKey,
+      shift: !!e.shiftKey,
+      meta: !!e.metaKey
+    });
+  }
+  function getShortcutCode(shortcut) {
+    if (!shortcut || !shortcut.key) return "";
+    return shortcut.code || deriveCode(shortcut.key);
+  }
+  function matchShortcut(e, shortcut) {
+    if (!shortcut || !shortcut.key) return false;
+    if (!!e.ctrlKey !== !!shortcut.ctrl) return false;
+    if (!!e.altKey !== !!shortcut.alt) return false;
+    if (!!e.shiftKey !== !!shortcut.shift) return false;
+    if (!!e.metaKey !== !!shortcut.meta) return false;
+    const targetKey = String(shortcut.key).toUpperCase();
+    const code = getShortcutCode(shortcut);
+    if (code && e.code) return e.code === code;
+    return String(e.key || "").toUpperCase() === targetKey;
+  }
+  function formatShortcutLabel(shortcut, platform = detectPlatform()) {
+    if (!shortcut || !shortcut.key) return "\uFF08\u672A\u8BBE\u7F6E\uFF09";
+    const parts = [];
+    if (shortcut.ctrl) parts.push("Ctrl");
+    if (shortcut.alt) parts.push("Alt");
+    if (shortcut.shift) parts.push("Shift");
+    if (shortcut.meta) {
+      parts.push(platform === "mac" ? "Cmd" : platform === "windows" ? "Win" : "Meta");
+    }
+    parts.push(String(shortcut.key).toUpperCase());
+    return parts.join("+");
+  }
+  function validateShortcut(shortcut, platform = detectPlatform()) {
+    if (!shortcut || !shortcut.key) {
+      return { ok: true, level: "info", message: "\u672A\u8BBE\u7F6E\uFF08\u5DF2\u7981\u7528\uFF09" };
+    }
+    const key = String(shortcut.key).toUpperCase();
+    const hasNonShiftModifier = !!(shortcut.ctrl || shortcut.alt || shortcut.meta);
+    if (!hasNonShiftModifier && !/^F([1-9]|1[0-2])$/.test(key)) {
+      return {
+        ok: false,
+        level: "error",
+        message: "\u81F3\u5C11\u9700\u8981 Ctrl / Alt / Meta \u4E4B\u4E00\uFF0C\u907F\u514D\u8F93\u5165\u65F6\u8BEF\u89E6"
+      };
+    }
+    const warnings = [];
+    if (shortcut.meta && platform !== "mac") {
+      warnings.push("Win/Meta \u7EC4\u5408\u5BB9\u6613\u88AB\u7CFB\u7EDF\u6216\u6D4F\u89C8\u5668\u62E6\u622A\uFF0C\u5EFA\u8BAE\u6362\u6389");
+    }
+    const hasPrimary = !!(shortcut.ctrl || shortcut.meta);
+    if (hasPrimary && shortcut.shift && key === "P") {
+      warnings.push("\u5728 Firefox \u4E2D\u8BE5\u7EC4\u5408\u662F\u300C\u65B0\u5EFA\u9690\u79C1\u7A97\u53E3\u300D");
+    }
+    if (hasPrimary && shortcut.shift && ["N", "T", "W", "J", "O"].includes(key)) {
+      warnings.push("\u53EF\u80FD\u4E0E\u5E38\u89C1\u6D4F\u89C8\u5668\u5FEB\u6377\u952E\u51B2\u7A81");
+    }
+    if (shortcut.ctrl && shortcut.alt && !shortcut.shift) {
+      warnings.push("Windows \u4E0A Ctrl+Alt \u53EF\u80FD\u88AB\u8F93\u5165\u6CD5\u7528\u4F5C AltGr");
+    }
+    if (warnings.length > 0) {
+      return { ok: true, level: "warn", message: warnings.join("\uFF1B") };
+    }
+    return { ok: true, level: "info", message: "" };
+  }
+
   // src/config.js
-  var DEFAULT_CONFIG = {
-    AUTO_FILL_ON_LOAD: false,
+  var LEGACY_DEFAULT_SHORTCUTS = {
     SHORTCUT: {
       key: "O",
       ctrl: false,
@@ -719,6 +862,33 @@
       alt: false,
       shift: true,
       meta: true
+    }
+  };
+  var DEFAULT_CONFIG = {
+    AUTO_FILL_ON_LOAD: false,
+    SHORTCUT: {
+      key: "O",
+      code: "KeyO",
+      ctrl: false,
+      alt: true,
+      shift: true,
+      meta: false
+    },
+    SHORTCUT_PROFILE_SWITCH: {
+      key: "P",
+      code: "KeyP",
+      ctrl: false,
+      alt: true,
+      shift: true,
+      meta: false
+    },
+    SHORTCUT_OPEN_CONFIG: {
+      key: "K",
+      code: "KeyK",
+      ctrl: false,
+      alt: true,
+      shift: true,
+      meta: false
     },
     PAGE_CONFIGS: [
       {
@@ -762,16 +932,398 @@
       }
     } catch (e) {
     }
-    const merged = { ...DEFAULT_CONFIG, ...stored || {}, ...winOverride || {} };
+    const normalizedStored = stored ? {
+      SHORTCUT: normalizeShortcut(
+        stored.SHORTCUT,
+        DEFAULT_CONFIG.SHORTCUT,
+        LEGACY_DEFAULT_SHORTCUTS.SHORTCUT
+      ),
+      SHORTCUT_PROFILE_SWITCH: normalizeShortcut(
+        stored.SHORTCUT_PROFILE_SWITCH,
+        DEFAULT_CONFIG.SHORTCUT_PROFILE_SWITCH,
+        LEGACY_DEFAULT_SHORTCUTS.SHORTCUT_PROFILE_SWITCH
+      ),
+      SHORTCUT_OPEN_CONFIG: normalizeShortcut(
+        stored.SHORTCUT_OPEN_CONFIG,
+        DEFAULT_CONFIG.SHORTCUT_OPEN_CONFIG
+      )
+    } : {};
+    const merged = { ...DEFAULT_CONFIG, ...stored || {}, ...normalizedStored, ...winOverride || {} };
     return {
       AUTO_FILL_ON_LOAD: typeof merged.AUTO_FILL_ON_LOAD === "boolean" ? merged.AUTO_FILL_ON_LOAD : DEFAULT_CONFIG.AUTO_FILL_ON_LOAD,
-      SHORTCUT: { ...DEFAULT_CONFIG.SHORTCUT, ...merged.SHORTCUT || {} },
-      SHORTCUT_PROFILE_SWITCH: {
-        ...DEFAULT_CONFIG.SHORTCUT_PROFILE_SWITCH,
-        ...merged.SHORTCUT_PROFILE_SWITCH || {}
-      },
+      SHORTCUT: normalizeShortcut(merged.SHORTCUT, DEFAULT_CONFIG.SHORTCUT),
+      SHORTCUT_PROFILE_SWITCH: normalizeShortcut(
+        merged.SHORTCUT_PROFILE_SWITCH,
+        DEFAULT_CONFIG.SHORTCUT_PROFILE_SWITCH
+      ),
+      SHORTCUT_OPEN_CONFIG: normalizeShortcut(
+        merged.SHORTCUT_OPEN_CONFIG,
+        DEFAULT_CONFIG.SHORTCUT_OPEN_CONFIG
+      ),
       PAGE_CONFIGS: Array.isArray(merged.PAGE_CONFIGS) ? merged.PAGE_CONFIGS : DEFAULT_CONFIG.PAGE_CONFIGS
     };
+  }
+
+  // src/selector-generator.js
+  var TEST_ATTRS = ["data-testid", "data-test", "data-test-id", "data-cy", "data-qa"];
+  var SEMANTIC_ATTRS = ["formcontrolname", "aria-label"];
+  var STATE_CLASS_RE = /(^|[-_])(active|hover|focused|focus|open|opened|closed|selected|checked|disabled|loading|visible|hidden|show|hide|enter|leave|dark|light|current|pressed)($|[-_])/i;
+  var HASH_CLASS_RE = /(^|[-_])(?=[a-z0-9_-]*\d)(?=[a-z0-9_-]*[a-z])[a-z0-9]{7,}($|[-_])/i;
+  var UTILITY_CLASS_RE = /^(text|bg|border|p[trblxy]?|m[trblxy]?|w|h|min-|max-|flex|grid|gap|space|items|justify|font|leading|tracking|rounded|shadow|opacity|z|top|left|right|bottom|inset|ring|divide|overflow|cursor|transition|transform|translate|scale|rotate)-/;
+  function cssEscape(value) {
+    if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+      return CSS.escape(String(value));
+    }
+    return String(value).replace(/([^a-zA-Z0-9_-])/g, "\\$1");
+  }
+  function quoteAttr(value) {
+    return String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  }
+  function normalizeLabelText(text) {
+    return String(text || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").replace(/^[\s*]+/, "").replace(/[:：]\s*$/, "").trim();
+  }
+  function isStableId(id) {
+    if (!id || typeof id !== "string") return false;
+    const value = id.trim();
+    if (!value || value.length > 64) return false;
+    if (/[:«»]/.test(value) || /^_r_/.test(value)) return false;
+    if (/^el-id-/i.test(value)) return false;
+    if (/^(mui|radix|headlessui|react-select|downshift|rc[-_]|ember\d+|yui_|ext-gen|gwt-uid|j_id)/i.test(value)) {
+      return false;
+    }
+    if (/^\d/.test(value)) return false;
+    if (/\d{3,}/.test(value)) return false;
+    if (/[0-9a-f]{8,}/i.test(value)) return false;
+    const uuidLike = /[0-9a-f]{8}-[0-9a-f]{4}-/i;
+    if (uuidLike.test(value)) return false;
+    return /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(value);
+  }
+  function isStableClass(cls) {
+    if (!cls || cls.length < 2 || cls.length > 48) return false;
+    if (STATE_CLASS_RE.test(cls)) return false;
+    if (HASH_CLASS_RE.test(cls)) return false;
+    if (UTILITY_CLASS_RE.test(cls)) return false;
+    if (/^css-|^sc-|^jsx-|^emotion-|^styled-|^_[a-z0-9]/i.test(cls)) return false;
+    if (/\d{3,}/.test(cls)) return false;
+    if (/[0-9a-f]{8,}/i.test(cls)) return false;
+    return /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(cls);
+  }
+  function getStableClasses(el) {
+    if (!el || !el.classList) return [];
+    return Array.from(el.classList).filter(isStableClass);
+  }
+  function uniqueCount(doc, selector) {
+    try {
+      return doc.querySelectorAll(selector).length;
+    } catch (e) {
+      return -1;
+    }
+  }
+  function buildPath(el, stopEl) {
+    const parts = [];
+    let cur = el;
+    while (cur && cur !== stopEl && cur.nodeType === 1) {
+      let seg = cur.tagName.toLowerCase();
+      const parent = cur.parentElement;
+      if (parent) {
+        const siblings = Array.from(parent.children).filter(
+          (c) => c.tagName === cur.tagName
+        );
+        if (siblings.length > 1) {
+          seg += `:nth-of-type(${siblings.indexOf(cur) + 1})`;
+        }
+      }
+      parts.unshift(seg);
+      cur = parent;
+    }
+    if (stopEl && cur !== stopEl) return "";
+    return parts.join(" > ");
+  }
+  function collectAnchors(el, doc) {
+    const anchors = [];
+    let p = el.parentElement;
+    let depth = 0;
+    while (p && p !== doc.documentElement && depth < 8) {
+      if (p !== doc.body) {
+        if (p.id && isStableId(p.id)) {
+          anchors.push({ el: p, selector: `#${cssEscape(p.id)}`, score: 700 });
+        }
+        for (const attr of TEST_ATTRS) {
+          const val = p.getAttribute(attr);
+          if (val) {
+            anchors.push({
+              el: p,
+              selector: `[${attr}="${quoteAttr(val)}"]`,
+              score: 690
+            });
+          }
+        }
+        for (const attr of SEMANTIC_ATTRS) {
+          const val = p.getAttribute(attr);
+          if (val) {
+            anchors.push({
+              el: p,
+              selector: `${p.tagName.toLowerCase()}[${attr}="${quoteAttr(val)}"]`,
+              score: 670
+            });
+          }
+        }
+        const tag = p.tagName.toLowerCase();
+        for (const cls of getStableClasses(p).slice(0, 2)) {
+          anchors.push({
+            el: p,
+            selector: `${tag}.${cssEscape(cls)}`,
+            score: 620 - depth * 4
+          });
+        }
+      }
+      p = p.parentElement;
+      depth += 1;
+    }
+    return anchors;
+  }
+  function generateSelectorCandidates(el, options = {}) {
+    var _a3;
+    if (!el || el.nodeType !== 1) return [];
+    const doc = el.ownerDocument || document;
+    const limit = options.limit || 5;
+    const results = [];
+    const seen = /* @__PURE__ */ new Set();
+    const add = (selector, score, label) => {
+      const value = String(selector || "").trim();
+      if (!value || seen.has(value)) return;
+      const count = uniqueCount(doc, value);
+      if (count !== 1) return;
+      seen.add(value);
+      results.push({ selector: value, score, label, matchCount: count });
+    };
+    const tag = el.tagName.toLowerCase();
+    TEST_ATTRS.forEach((attr, idx) => {
+      const val = el.getAttribute(attr);
+      if (val) add(`[${attr}="${quoteAttr(val)}"]`, 1e3 - idx * 2, "\u6D4B\u8BD5\u5C5E\u6027");
+    });
+    const name = el.getAttribute("name");
+    if (name) {
+      const nameSelector = `${tag}[name="${quoteAttr(name)}"]`;
+      const nameUnique = uniqueCount(doc, nameSelector) === 1;
+      add(nameSelector, 950, "name \u5C5E\u6027");
+      const type = (el.getAttribute("type") || "").toLowerCase();
+      if (!nameUnique && el.value && (type === "radio" || type === "checkbox")) {
+        add(
+          `${tag}[name="${quoteAttr(name)}"][value="${quoteAttr(el.value)}"]`,
+          940,
+          "name + value"
+        );
+      }
+    }
+    if (el.id && isStableId(el.id)) {
+      add(`#${cssEscape(el.id)}`, 900, "\u7A33\u5B9A ID");
+    }
+    SEMANTIC_ATTRS.forEach((attr, idx) => {
+      const val = el.getAttribute(attr);
+      if (val) {
+        add(
+          `${tag}[${attr}="${quoteAttr(val)}"]`,
+          860 - idx * 10,
+          attr
+        );
+      }
+    });
+    const placeholder = el.getAttribute("placeholder");
+    if (placeholder && placeholder.length <= 30) {
+      add(`${tag}[placeholder="${quoteAttr(placeholder)}"]`, 420, "placeholder");
+    }
+    getStableClasses(el).slice(0, 3).forEach((cls, idx) => {
+      add(`${tag}.${cssEscape(cls)}`, 800 - idx * 5, "\u7A33\u5B9A class");
+      add(`.${cssEscape(cls)}`, 790 - idx * 5, "\u7A33\u5B9A class");
+    });
+    const seenAnchors = /* @__PURE__ */ new Set();
+    for (const anchor of collectAnchors(el, doc)) {
+      const anchorKey = `${anchor.selector}|${(_a3 = anchor.el) == null ? void 0 : _a3.tagName}`;
+      if (seenAnchors.has(anchorKey)) continue;
+      seenAnchors.add(anchorKey);
+      const relative = buildPath(el, anchor.el);
+      if (!relative) continue;
+      const depthPenalty = (relative.match(/ > /g) || []).length * 8;
+      add(
+        `${anchor.selector} > ${relative}`,
+        Math.max(350, anchor.score - depthPenalty),
+        "\u951A\u70B9\u8DEF\u5F84"
+      );
+    }
+    if (doc.body && (el === doc.body || doc.body.contains(el))) {
+      if (el === doc.body) {
+        add("body", 100, "\u7ED3\u6784\u8DEF\u5F84");
+      } else {
+        const path = buildPath(el, doc.body);
+        if (path) add(`body > ${path}`, 200, "\u7ED3\u6784\u8DEF\u5F84");
+      }
+    } else {
+      const path = buildPath(el, doc.documentElement);
+      if (path) add(`html > ${path}`, 100, "\u7ED3\u6784\u8DEF\u5F84");
+    }
+    return results.sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+  function getLabelTextForElement(el) {
+    var _a3, _b, _c;
+    if (!el || el.nodeType !== 1) return "";
+    const doc = el.ownerDocument || document;
+    const formItem = (_a3 = el.closest) == null ? void 0 : _a3.call(el, ".el-form-item");
+    if (formItem) {
+      const label = formItem.querySelector(".el-form-item__label, label");
+      if (label) {
+        const text = normalizeLabelText(label.textContent);
+        if (text) return text;
+      }
+    }
+    if (el.labels && el.labels.length > 0) {
+      const text = normalizeLabelText(el.labels[0].textContent);
+      if (text) return text;
+    }
+    if (el.id) {
+      try {
+        const label = doc.querySelector(
+          `label[for="${quoteAttr(el.id)}"]`
+        );
+        if (label) {
+          const text = normalizeLabelText(label.textContent);
+          if (text) return text;
+        }
+      } catch (e) {
+      }
+    }
+    const parentLabel = (_b = el.closest) == null ? void 0 : _b.call(el, "label");
+    if (parentLabel) {
+      const text = normalizeLabelText(parentLabel.textContent);
+      if (text) return text;
+    }
+    const ariaLabel = (_c = el.getAttribute) == null ? void 0 : _c.call(el, "aria-label");
+    if (ariaLabel) return normalizeLabelText(ariaLabel);
+    return "";
+  }
+  function recommendFieldType(el) {
+    if (!el || el.nodeType !== 1) return null;
+    if (el.closest(".el-select, .el-select-v2, .el-tree-select")) return "select";
+    if (el.closest(".el-cascader")) return "cascader";
+    if (el.closest(".el-input-number")) return "input-number";
+    if (el.closest(".el-date-editor")) {
+      const cls = String(el.closest(".el-date-editor").className || "");
+      if (/--time\b|time-picker|time-range/i.test(cls)) return "time";
+      if (/datetime|datetimerange/i.test(cls)) return "datetime";
+      return "date";
+    }
+    if (el.closest(".el-switch")) return "switch";
+    if (el.closest(".el-slider")) return "slider";
+    if (el.closest(".el-checkbox-group, .el-checkbox")) return "checkbox";
+    if (el.closest(".el-radio-group, .el-radio")) return "radio";
+    const tag = el.tagName;
+    if (tag === "SELECT") return "select";
+    if (tag === "TEXTAREA") return "input";
+    if (tag === "INPUT") {
+      const type = (el.getAttribute("type") || "text").toLowerCase();
+      if (type === "checkbox") return "checkbox";
+      if (type === "radio") return "radio";
+      if (type === "range") return "range";
+      if (type === "number") return "input-number";
+      if (type === "date") return "date";
+      if (type === "datetime-local") return "datetime";
+      if (type === "time") return "time";
+      return "input";
+    }
+    return null;
+  }
+
+  // src/field-resolver.js
+  function findControlInContainer(container, type) {
+    var _a3;
+    if (!container) return null;
+    const typeSelectors = {
+      select: [".el-select", ".el-select-v2", ".el-tree-select", "select"],
+      cascader: [".el-cascader"],
+      "input-number": [".el-input-number", 'input[type="number"]'],
+      date: [".el-date-editor", 'input[type="date"]'],
+      datetime: [".el-date-editor", 'input[type="datetime-local"]'],
+      time: [".el-date-editor", 'input[type="time"]'],
+      switch: [".el-switch", 'input[type="checkbox"]'],
+      slider: [".el-slider", 'input[type="range"]'],
+      checkbox: [".el-checkbox-group", ".el-checkbox", 'input[type="checkbox"]'],
+      radio: [".el-radio-group", ".el-radio", 'input[type="radio"]']
+    };
+    const selectors = typeSelectors[type] || [];
+    for (const selector of selectors) {
+      const found = ((_a3 = container.matches) == null ? void 0 : _a3.call(container, selector)) ? container : container.querySelector(selector);
+      if (found) return found;
+    }
+    const generic = container.querySelector(
+      ".el-select, .el-select-v2, .el-tree-select, .el-cascader, .el-input-number, .el-date-editor, .el-switch, .el-slider, .el-checkbox-group, .el-checkbox, .el-radio-group, .el-radio"
+    ) || container.querySelector(
+      'input:not([type="hidden"]), textarea, select'
+    );
+    return generic || null;
+  }
+  function resolveLabelControl(label, type, root) {
+    var _a3, _b, _c, _d, _e;
+    const doc = label.ownerDocument || root;
+    const forId = label.getAttribute && label.getAttribute("for");
+    if (forId) {
+      let target = (_a3 = doc.getElementById) == null ? void 0 : _a3.call(doc, forId);
+      if (!target) {
+        try {
+          const escaped = forId.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+          target = (_b = doc.querySelector) == null ? void 0 : _b.call(doc, `[id="${escaped}"]`);
+        } catch (e) {
+        }
+      }
+      if (target) {
+        if (type === "checkbox") {
+          return ((_c = target.closest) == null ? void 0 : _c.call(target, ".el-checkbox-group")) || target;
+        }
+        if (type === "radio") {
+          return ((_d = target.closest) == null ? void 0 : _d.call(target, ".el-radio-group")) || target;
+        }
+        return target;
+      }
+    }
+    const formItem = (_e = label.closest) == null ? void 0 : _e.call(label, ".el-form-item");
+    if (formItem) {
+      const found = findControlInContainer(formItem, type);
+      if (found) return found;
+    }
+    const inside = findControlInContainer(label, type);
+    if (inside) return inside;
+    let sibling = label.nextElementSibling;
+    let steps = 0;
+    while (sibling && steps < 4) {
+      const found = findControlInContainer(sibling, type);
+      if (found) return found;
+      sibling = sibling.nextElementSibling;
+      steps += 1;
+    }
+    return null;
+  }
+  function findElementByLabel(labelText, item = {}, root = document) {
+    const target = normalizeLabelText(labelText);
+    if (!target || !root) return null;
+    const labels = Array.from(
+      root.querySelectorAll("label, .el-form-item__label")
+    );
+    const matches = labels.filter(
+      (label) => normalizeLabelText(label.textContent) === target
+    );
+    for (const label of matches) {
+      const control = resolveLabelControl(label, item.type || "input", root);
+      if (control) return control;
+    }
+    return null;
+  }
+  function resolveFieldElement(item, root = document) {
+    if (!item) return null;
+    const direct = querySelectorSafe(root, item.selector);
+    if (direct) return direct;
+    if (item.labelText) {
+      return findElementByLabel(item.labelText, item, root);
+    }
+    return null;
   }
 
   // src/config-storage.js
@@ -837,11 +1389,20 @@
     if (!raw || typeof raw !== "object") return structuredClone(base);
     return {
       AUTO_FILL_ON_LOAD: typeof raw.AUTO_FILL_ON_LOAD === "boolean" ? raw.AUTO_FILL_ON_LOAD : base.AUTO_FILL_ON_LOAD,
-      SHORTCUT: { ...base.SHORTCUT, ...raw.SHORTCUT || {} },
-      SHORTCUT_PROFILE_SWITCH: {
-        ...base.SHORTCUT_PROFILE_SWITCH,
-        ...raw.SHORTCUT_PROFILE_SWITCH || {}
-      },
+      SHORTCUT: normalizeShortcut(
+        raw.SHORTCUT,
+        base.SHORTCUT,
+        LEGACY_DEFAULT_SHORTCUTS.SHORTCUT
+      ),
+      SHORTCUT_PROFILE_SWITCH: normalizeShortcut(
+        raw.SHORTCUT_PROFILE_SWITCH,
+        base.SHORTCUT_PROFILE_SWITCH,
+        LEGACY_DEFAULT_SHORTCUTS.SHORTCUT_PROFILE_SWITCH
+      ),
+      SHORTCUT_OPEN_CONFIG: normalizeShortcut(
+        raw.SHORTCUT_OPEN_CONFIG,
+        base.SHORTCUT_OPEN_CONFIG
+      ),
       PAGE_CONFIGS: Array.isArray(raw.PAGE_CONFIGS) ? raw.PAGE_CONFIGS.map((p) => normalizePage(p)) : []
     };
   }
@@ -858,6 +1419,10 @@
     if (typeof (f == null ? void 0 : f.parallelGroup) === "string") {
       const trimmed = f.parallelGroup.trim();
       if (trimmed) result.parallelGroup = trimmed;
+    }
+    if (typeof (f == null ? void 0 : f.labelText) === "string") {
+      const trimmed = f.labelText.trim();
+      if (trimmed) result.labelText = trimmed;
     }
     return result;
   }
@@ -947,7 +1512,7 @@
     return ((_a3 = page.profiles[name]) == null ? void 0 : _a3.fields) || [];
   }
   async function tryFill(item) {
-    const el = querySelectorSafe(document, item.selector);
+    const el = resolveFieldElement(item);
     if (!el) return false;
     if (isFilled(el)) return false;
     for (const filler of fillers) {
@@ -1026,7 +1591,7 @@
     if (fields.length === 0) return;
     if (clearMarks) {
       fields.forEach((item) => {
-        const el = querySelectorSafe(document, item.selector);
+        const el = resolveFieldElement(item);
         if (el) clearFilled(el);
       });
     }
@@ -1045,7 +1610,7 @@
       return getActiveFields(config);
     };
     const isAllFilled = (fields) => fields.length > 0 && fields.every((item) => {
-      const el = querySelectorSafe(document, item.selector);
+      const el = resolveFieldElement(item);
       return !!el && isFilled(el);
     });
     let done = false;
@@ -1079,83 +1644,79 @@
       );
     }
   }
-  var shortcutHandler = null;
-  var shortcutLoggedKey = null;
-  function setupShortcut() {
-    if (shortcutHandler) {
-      window.removeEventListener("keydown", shortcutHandler);
-      shortcutHandler = null;
-    }
-    const { SHORTCUT } = resolveConfig();
-    const { key, ctrl, alt, shift, meta } = SHORTCUT;
-    const targetKey = (key || "").toUpperCase();
-    shortcutHandler = (e) => {
-      var _a3;
-      if ((e.key || "").toUpperCase() !== targetKey) return;
-      if (!!e.ctrlKey !== !!ctrl) return;
-      if (!!e.altKey !== !!alt) return;
-      if (!!e.shiftKey !== !!shift) return;
-      if (!!e.metaKey !== !!meta) return;
-      const tag = e.target && e.target.tagName || "";
-      if (tag === "INPUT" || tag === "TEXTAREA" || ((_a3 = e.target) == null ? void 0 : _a3.isContentEditable)) {
-        return;
+  var shortcutHandlers = /* @__PURE__ */ new Map();
+  var shortcutLoggedKeys = /* @__PURE__ */ new Map();
+  function isEditableTarget(target) {
+    const tag = target && target.tagName || "";
+    return tag === "INPUT" || tag === "TEXTAREA" || !!(target == null ? void 0 : target.isContentEditable);
+  }
+  function isInsideConfigUI(e) {
+    var _a3;
+    const target = e.target;
+    if ((_a3 = target == null ? void 0 : target.closest) == null ? void 0 : _a3.call(target, "[data-autofill-config-ui]")) return true;
+    const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+    return path.some(
+      (node) => {
+        var _a4;
+        return (_a4 = node == null ? void 0 : node.hasAttribute) == null ? void 0 : _a4.call(node, "data-autofill-config-ui");
       }
+    );
+  }
+  function setupShortcutListener(configKey, handler, { allowInInput = false, label = "" } = {}) {
+    const existing = shortcutHandlers.get(configKey);
+    if (existing) {
+      window.removeEventListener("keydown", existing, true);
+      shortcutHandlers.delete(configKey);
+    }
+    const shortcut = normalizeShortcut(resolveConfig()[configKey]);
+    if (!shortcut.key) return;
+    const listener = (e) => {
+      if (e.repeat) return;
+      if (!matchShortcut(e, shortcut)) return;
+      if (isInsideConfigUI(e)) return;
+      if (!allowInInput && isEditableTarget(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
-      console.log("[\u81EA\u52A8\u586B\u5145] \u5FEB\u6377\u952E\u89E6\u53D1\u586B\u5145");
-      executeFill();
+      if (typeof e.stopImmediatePropagation === "function") {
+        e.stopImmediatePropagation();
+      }
+      handler(e);
     };
-    window.addEventListener("keydown", shortcutHandler);
-    const comboKey = [
-      ctrl && "Ctrl",
-      alt && "Alt",
-      shift && "Shift",
-      meta && "Meta",
-      targetKey
-    ].filter(Boolean).join("+");
-    if (comboKey !== shortcutLoggedKey) {
-      console.log(`[\u81EA\u52A8\u586B\u5145] \u5FEB\u6377\u952E\u5DF2\u542F\u7528\uFF1A${comboKey}`);
-      shortcutLoggedKey = comboKey;
+    window.addEventListener("keydown", listener, true);
+    shortcutHandlers.set(configKey, listener);
+    const comboKey = formatShortcutLabel(shortcut);
+    if (comboKey !== shortcutLoggedKeys.get(configKey)) {
+      console.log(`[\u81EA\u52A8\u586B\u5145] ${label}\u5FEB\u6377\u952E\u5DF2\u542F\u7528\uFF1A${comboKey}`);
+      shortcutLoggedKeys.set(configKey, comboKey);
     }
   }
-  var profileSwitchHandler = null;
-  var profileSwitchLoggedKey = null;
+  function setupShortcut() {
+    setupShortcutListener(
+      "SHORTCUT",
+      () => {
+        console.log("[\u81EA\u52A8\u586B\u5145] \u5FEB\u6377\u952E\u89E6\u53D1\u586B\u5145");
+        executeFill();
+      },
+      { label: "" }
+    );
+  }
   function setupProfileSwitchShortcut() {
-    if (profileSwitchHandler) {
-      window.removeEventListener("keydown", profileSwitchHandler);
-      profileSwitchHandler = null;
-    }
-    const { SHORTCUT_PROFILE_SWITCH } = resolveConfig();
-    if (!SHORTCUT_PROFILE_SWITCH || !SHORTCUT_PROFILE_SWITCH.key) return;
-    const { key, ctrl, alt, shift, meta } = SHORTCUT_PROFILE_SWITCH;
-    const targetKey = (key || "").toUpperCase();
-    profileSwitchHandler = (e) => {
-      var _a3;
-      if ((e.key || "").toUpperCase() !== targetKey) return;
-      if (!!e.ctrlKey !== !!ctrl) return;
-      if (!!e.altKey !== !!alt) return;
-      if (!!e.shiftKey !== !!shift) return;
-      if (!!e.metaKey !== !!meta) return;
-      const tag = e.target && e.target.tagName || "";
-      if (tag === "INPUT" || tag === "TEXTAREA" || ((_a3 = e.target) == null ? void 0 : _a3.isContentEditable)) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      cycleProfile();
-    };
-    window.addEventListener("keydown", profileSwitchHandler);
-    const comboKey = [
-      ctrl && "Ctrl",
-      alt && "Alt",
-      shift && "Shift",
-      meta && "Meta",
-      targetKey
-    ].filter(Boolean).join("+");
-    if (comboKey !== profileSwitchLoggedKey) {
-      console.log(`[\u81EA\u52A8\u586B\u5145] profile \u5207\u6362\u5FEB\u6377\u952E\u5DF2\u542F\u7528\uFF1A${comboKey}`);
-      profileSwitchLoggedKey = comboKey;
-    }
+    setupShortcutListener(
+      "SHORTCUT_PROFILE_SWITCH",
+      () => cycleProfile(),
+      { allowInInput: true, label: "profile \u5207\u6362" }
+    );
+  }
+  function setupConfigShortcut() {
+    setupShortcutListener(
+      "SHORTCUT_OPEN_CONFIG",
+      () => {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("autofill:open-config"));
+        }
+      },
+      { label: "\u6253\u5F00\u914D\u7F6E\u9875" }
+    );
   }
   function cycleProfile() {
     var _a3;
@@ -1179,10 +1740,17 @@
     setActiveProfile(config, next);
     const nextFields = ((_a3 = config.profiles[next]) == null ? void 0 : _a3.fields) || [];
     nextFields.forEach((item) => {
-      const el = querySelectorSafe(document, item.selector);
+      const el = resolveFieldElement(item);
       if (el) clearFilled(el);
     });
     console.log(`[\u81EA\u52A8\u586B\u5145] \u5207\u6362 profile: ${config.name} \u2192 ${next}`);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("autofill:profile-changed", {
+          detail: { configName: config.name, profile: next }
+        })
+      );
+    }
     return { configName: config.name, profile: next };
   }
 
@@ -1210,6 +1778,147 @@
   function getFieldTypeLabel(type) {
     const t = FIELD_TYPES.find((x) => x.value === type);
     return t ? t.label : type;
+  }
+
+  // src/element-picker.js
+  var PICKER_STYLE = `
+*, *::before, *::after { box-sizing: border-box; }
+:host { all: initial; }
+.tip {
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+  max-width: 92vw; padding: 8px 14px; border-radius: 6px;
+  background: rgba(32, 36, 46, .92); color: #fff;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  box-shadow: 0 4px 16px rgba(0,0,0,.25);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  pointer-events: none;
+}
+.tip code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #9fd4ff;
+}
+.box {
+  position: fixed; display: none; pointer-events: none;
+  border: 2px solid #409eff; background: rgba(64, 158, 255, .16);
+  border-radius: 2px; box-shadow: 0 0 0 1px rgba(255,255,255,.7) inset;
+}
+.label {
+  position: fixed; display: none; pointer-events: none;
+  background: #409eff; color: #fff; padding: 2px 6px; border-radius: 3px;
+  font: 11px/1.3 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  white-space: nowrap;
+}
+`;
+  function pickElementFromPage() {
+    return new Promise((resolve) => {
+      if (typeof document === "undefined" || !document.body) {
+        resolve(null);
+        return;
+      }
+      const host = document.createElement("div");
+      host.setAttribute("data-autofill-picker", "");
+      host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none;";
+      const shadow = host.attachShadow({ mode: "open" });
+      shadow.innerHTML = `
+      <style>${PICKER_STYLE}</style>
+      <div class="tip">\u79FB\u52A8\u5230\u8981\u586B\u5145\u7684\u5143\u7D20\u4E0A\u70B9\u51FB\u9009\u62E9 \xB7 Esc \u53D6\u6D88</div>
+      <div class="box"></div>
+      <div class="label"></div>
+    `;
+      document.body.appendChild(host);
+      const tip = shadow.querySelector(".tip");
+      const box = shadow.querySelector(".box");
+      const labelEl = shadow.querySelector(".label");
+      let current = null;
+      let lastCandidate = "";
+      let lastTagText = "";
+      const isOurs = (el) => {
+        var _a3;
+        return !!((_a3 = el == null ? void 0 : el.closest) == null ? void 0 : _a3.call(
+          el,
+          "[data-autofill-picker], [data-autofill-config-ui], [data-autofill-fab]"
+        ));
+      };
+      function getTarget(e) {
+        const target = e.target;
+        if (!target || target.nodeType !== 1) return null;
+        if (isOurs(target)) return null;
+        if (target === document.documentElement || target === document.body) return null;
+        return target;
+      }
+      function updateHighlight() {
+        if (!current) return;
+        const r = current.getBoundingClientRect();
+        box.style.display = "block";
+        box.style.left = `${r.left}px`;
+        box.style.top = `${r.top}px`;
+        box.style.width = `${Math.max(0, r.width)}px`;
+        box.style.height = `${Math.max(0, r.height)}px`;
+        labelEl.style.display = "block";
+        labelEl.style.left = `${Math.max(0, r.left)}px`;
+        labelEl.style.top = `${Math.max(0, r.top - 22)}px`;
+        labelEl.textContent = lastTagText;
+      }
+      function onMove(e) {
+        var _a3;
+        const el = getTarget(e);
+        if (!el) {
+          current = null;
+          box.style.display = "none";
+          labelEl.style.display = "none";
+          return;
+        }
+        if (el !== current) {
+          current = el;
+          const candidates = generateSelectorCandidates(el, { limit: 1 });
+          lastCandidate = ((_a3 = candidates[0]) == null ? void 0 : _a3.selector) || "";
+          lastTagText = `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}`;
+          const preview = lastCandidate ? `<code>${escapeHtml(lastCandidate)}</code>` : "\u5C06\u4F7F\u7528 label \u6587\u672C\u5339\u914D";
+          tip.innerHTML = `\u70B9\u51FB\u9009\u62E9\uFF1A${escapeHtml(lastTagText)} \xB7 ${preview} \xB7 Esc \u53D6\u6D88`;
+        }
+        updateHighlight();
+      }
+      function onClick(e) {
+        const el = getTarget(e);
+        if (!el) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === "function") {
+          e.stopImmediatePropagation();
+        }
+        cleanup();
+        resolve(el);
+      }
+      function onKey(e) {
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === "function") {
+          e.stopImmediatePropagation();
+        }
+        cleanup();
+        resolve(null);
+      }
+      function onScrollOrResize() {
+        updateHighlight();
+      }
+      function cleanup() {
+        document.removeEventListener("mousemove", onMove, true);
+        document.removeEventListener("click", onClick, true);
+        document.removeEventListener("keydown", onKey, true);
+        document.removeEventListener("scroll", onScrollOrResize, true);
+        window.removeEventListener("resize", onScrollOrResize, true);
+        host.remove();
+      }
+      document.addEventListener("mousemove", onMove, true);
+      document.addEventListener("click", onClick, true);
+      document.addEventListener("keydown", onKey, true);
+      document.addEventListener("scroll", onScrollOrResize, true);
+      window.addEventListener("resize", onScrollOrResize, true);
+    });
+  }
+  function escapeHtml(s) {
+    return String(s != null ? s : "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
   // src/config-ui.js
@@ -1370,9 +2079,49 @@
 .selector-modal .actions {
   display: flex; gap: 8px; justify-content: flex-end;
 }
+.selector-toolbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.selector-candidates {
+  display: flex; flex-direction: column; gap: 4px;
+  max-height: 170px; overflow: auto;
+  padding: 8px; border: 1px solid #e4e7ed; border-radius: 4px; background: #fafafa;
+}
+.candidate-item {
+  display: flex; align-items: center; gap: 8px; cursor: pointer;
+  padding: 4px 6px; border-radius: 3px; font-size: 12px;
+}
+.candidate-item:hover { background: #ecf5ff; }
+.candidate-item input { margin: 0; }
+.candidate-item code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #303133; word-break: break-all;
+}
+.candidate-meta { color: #909399; font-size: 11px; white-space: nowrap; }
+.selector-modal .form-row { margin: 0; }
+.selector-modal .form-row input[type=text] {
+  flex: 1; padding: 6px 10px; border: 1px solid #dcdfe6; border-radius: 4px;
+  font-size: 13px; box-sizing: border-box;
+}
 
 .shortcut-group { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .shortcut-group label { width: auto; display: inline-flex; align-items: center; gap: 4px; }
+
+.shortcut-recorder {
+  cursor: pointer !important;
+  background: #fafbfc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-size: 12px !important;
+}
+.shortcut-recorder:hover { border-color: #409eff; background: #ecf5ff; }
+.shortcut-recorder.recording {
+  border-color: #409eff !important;
+  background: #ecf5ff !important;
+  color: #409eff;
+}
+.shortcut-warning { margin-top: 4px; }
+.shortcut-warning.warn { color: #e6a23c; }
+.shortcut-warning.error { color: #f56c6c; }
 
 .toast {
   position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
@@ -1381,6 +2130,7 @@
 }
 .toast.error { background: #f56c6c; }
 .toast.success { background: #67c23a; }
+.toast.warn { background: #e6a23c; }
 `;
   var activeHost = null;
   function openConfigUI() {
@@ -1394,7 +2144,9 @@
       activePageIndex: 0,
       activeTab: "global",
       // UI 当前编辑的 profile 索引（按对象 key 顺序），按 pageIdx 缓存
-      activeProfileIndexByPage: {}
+      activeProfileIndexByPage: {},
+      // 正在录制快捷键的配置路径（如 SHORTCUT / SHORTCUT_PROFILE_SWITCH）
+      recordingShortcut: null
     };
     function getPageProfileKeys(page) {
       if (!page || !page.profiles) return [];
@@ -1414,23 +2166,6 @@
     }
     function setEditingProfileIndex(pageIdx, idx) {
       state.activeProfileIndexByPage[pageIdx] = idx;
-    }
-    function isMacPlatform() {
-      var _a3;
-      const uaDataPlatform = (_a3 = navigator.userAgentData) == null ? void 0 : _a3.platform;
-      if (uaDataPlatform) return uaDataPlatform.toLowerCase().includes("mac");
-      const ua = navigator.userAgent || "";
-      return /macintosh|mac os x/i.test(ua);
-    }
-    function formatShortcutLabel(s) {
-      if (!s || !s.key) return "\uFF08\u672A\u8BBE\u7F6E\uFF09";
-      const parts = [];
-      if (s.ctrl) parts.push("Ctrl");
-      if (s.alt) parts.push("Alt");
-      if (s.shift) parts.push("Shift");
-      if (s.meta) parts.push(isMacPlatform() ? "Cmd" : "Meta");
-      parts.push(String(s.key).toUpperCase());
-      return parts.join("+");
     }
     const host = document.createElement("div");
     host.setAttribute("data-autofill-config-ui", "");
@@ -1474,39 +2209,29 @@
         body.innerHTML = renderPages(state.config, state.activePageIndex);
       }
     }
+    function renderShortcutRow(cfg, label, path, description) {
+      const shortcut = getPath(cfg, path);
+      const v = validateShortcut(shortcut, detectPlatform());
+      const hintText = v.message || description;
+      return `
+      <div class="form-row" style="align-items:flex-start">
+        <label>${escapeHtml2(label)}</label>
+        <div style="flex:1">
+          <input type="text" readonly class="shortcut-recorder" data-shortcut-recorder="${path}" value="${escapeAttr(formatShortcutLabel(shortcut))}" title="\u70B9\u51FB\u540E\u6309\u4E0B\u65B0\u7684\u7EC4\u5408\u952E\uFF1BBackspace \u6E05\u7A7A\uFF08\u7981\u7528\uFF09"/>
+          <div class="hint shortcut-warning ${v.level === "warn" ? "warn" : ""}" data-shortcut-warning="${path}">${escapeHtml2(hintText)}</div>
+        </div>
+      </div>
+    `;
+    }
     function renderGlobal(cfg) {
-      const s = cfg.SHORTCUT || {};
-      const switchLabel = formatShortcutLabel(cfg.SHORTCUT_PROFILE_SWITCH);
       return `
       <div class="form-row">
         <label>\u9875\u9762\u52A0\u8F7D\u81EA\u52A8\u586B\u5145</label>
         <label style="width:auto"><input type="checkbox" data-bind="AUTO_FILL_ON_LOAD" ${cfg.AUTO_FILL_ON_LOAD ? "checked" : ""}/> \u5F00\u542F\u540E\u7B49\u5F85\u5143\u7D20\u51FA\u73B0\u81EA\u52A8\u586B</label>
       </div>
-      <div class="form-row">
-        <label>\u5FEB\u6377\u952E\u89E6\u53D1\u952E</label>
-        <input type="text" data-bind="SHORTCUT.key" value="${escapeAttr(s.key || "")}" maxlength="1" style="width:60px;text-transform:uppercase"/>
-        <span class="hint">\u5355\u4E2A\u5B57\u6BCD\uFF08A-Z\uFF09</span>
-      </div>
-      <div class="form-row">
-        <label>\u4FEE\u9970\u952E</label>
-        <div class="shortcut-group">
-          <label><input type="checkbox" data-bind="SHORTCUT.ctrl" ${s.ctrl ? "checked" : ""}/> Ctrl</label>
-          <label><input type="checkbox" data-bind="SHORTCUT.alt" ${s.alt ? "checked" : ""}/> Alt</label>
-          <label><input type="checkbox" data-bind="SHORTCUT.shift" ${s.shift ? "checked" : ""}/> Shift</label>
-          <label><input type="checkbox" data-bind="SHORTCUT.meta" ${s.meta ? "checked" : ""}/> Meta (Cmd/Win)</label>
-        </div>
-      </div>
-      <div class="form-row">
-        <label>\u8BF4\u660E</label>
-        <span class="hint">\u5FEB\u6377\u952E\u5728\u8F93\u5165\u6846\u805A\u7126\u65F6\u4E0D\u89E6\u53D1\uFF0C\u907F\u514D\u8BEF\u89E6\u3002</span>
-      </div>
-      <div class="form-row" style="align-items:flex-start">
-        <label>\u5207\u6362 profile \u5FEB\u6377\u952E</label>
-        <div style="flex:1">
-          <code style="font-size:13px;padding:4px 8px;background:#f5f7fa;border-radius:4px">${escapeHtml(switchLabel)}</code>
-          <span class="hint" style="display:block;margin-top:4px">\u540C\u4E00\u9875\u9762\u6709 \u22652 \u4E2A profile \u65F6\uFF0C\u6309\u8BE5\u5FEB\u6377\u952E\u5FAA\u73AF\u5207\u5230\u4E0B\u4E00\u4E2A profile\uFF08\u8FD0\u884C\u65F6\u6FC0\u6D3B\u6001\uFF09\u3002\u751F\u6548\u9700\u5728\u6E90\u7801 / <code>window.__AUTOFILL_CONFIG__</code> \u91CC\u4FEE\u6539 <code>SHORTCUT_PROFILE_SWITCH</code>\u3002</span>
-        </div>
-      </div>
+      ${renderShortcutRow(cfg, "\u5FEB\u6377\u952E\u89E6\u53D1\u952E", "SHORTCUT", "\u8F93\u5165\u6846\u805A\u7126\u65F6\u4E0D\u89E6\u53D1\uFF1B\u70B9\u51FB\u540E\u6309\u4E0B\u65B0\u7684\u7EC4\u5408\u952E\uFF0CBackspace \u6E05\u7A7A\uFF08\u7981\u7528\uFF09")}
+      ${renderShortcutRow(cfg, "\u5207\u6362 profile \u5FEB\u6377\u952E", "SHORTCUT_PROFILE_SWITCH", "\u540C\u4E00\u9875\u9762\u6709 \u22652 \u4E2A profile \u65F6\u5FAA\u73AF\u5207\u5230\u4E0B\u4E00\u4E2A\uFF1B\u8F93\u5165\u6846\u805A\u7126\u65F6\u4E5F\u53EF\u7528")}
+      ${renderShortcutRow(cfg, "\u6253\u5F00\u914D\u7F6E\u9875\u5FEB\u6377\u952E", "SHORTCUT_OPEN_CONFIG", "\u70B9\u51FB\u540E\u6309\u4E0B\u65B0\u7684\u7EC4\u5408\u952E\uFF1BBackspace \u6E05\u7A7A\uFF08\u7981\u7528\uFF09")}
     `;
     }
     function renderPages(cfg, activeIdx) {
@@ -1521,8 +2246,8 @@
           var _a3;
           return `
                 <div class="list-item ${i === activeIdx ? "active" : ""}" data-page="${i}">
-                  <div class="name">${escapeHtml(p.name || "(\u672A\u547D\u540D)")}</div>
-                  <div class="url">${escapeHtml(String((_a3 = p.urlPattern) != null ? _a3 : ""))}</div>
+                  <div class="name">${escapeHtml2(p.name || "(\u672A\u547D\u540D)")}</div>
+                  <div class="url">${escapeHtml2(String((_a3 = p.urlPattern) != null ? _a3 : ""))}</div>
                 </div>
               `;
         }
@@ -1553,7 +2278,7 @@
         const canDel = profileKeys.length > 1;
         return `
           <span class="profile-tab ${isEditing ? "active" : ""}" data-act="select-profile" data-idx="${idx}" data-pi="${ki}" title="${escapeAttr(k)}${isPersisted ? "\uFF08\u8FD0\u884C\u65F6\u6FC0\u6D3B\uFF09" : ""}">
-            <span class="name">${escapeHtml(k)}</span>
+            <span class="name">${escapeHtml2(k)}</span>
             ${isPersisted ? '<span class="badge">\u6FC0\u6D3B</span>' : ""}
             ${canDel ? `<span class="x" data-act="del-profile" data-idx="${idx}" data-pi="${ki}" title="\u5220\u9664\u6B64 profile">\xD7</span>` : ""}
           </span>
@@ -1578,8 +2303,8 @@
             ${profileKeys.length >= 2 ? `<span class="profile-tab add-btn" data-act="cycle-active-profile" data-idx="${idx}" title="\u628A\u8FD0\u884C\u65F6\u6FC0\u6D3B\u6001\u5207\u5230\u4E0B\u4E00\u4E2A profile\uFF08\u6A21\u62DF\u5FEB\u6377\u952E ${escapeAttr(shortcutLabel)}\uFF09">\u2935 \u5207\u5230\u4E0B\u4E00\u6FC0\u6D3B</span>` : ""}
           </div>
           <div class="profile-hint">
-            \u7F16\u8F91\u4E2D\u7684 profile\uFF1A<b>${escapeHtml(editingKey || "")}</b>\u3002<br>
-            \u8FD0\u884C\u65F6\u6FC0\u6D3B\u6001\uFF08\u6301\u4E45\u5316\uFF09\u4EE5 <span style="color:#67c23a">\u6FC0\u6D3B</span> \u6807\u8BB0\uFF1B\u6309 <code>${escapeHtml(shortcutLabel)}</code> \u6216\u70B9\u4E0A\u9762\u7684"\u5207\u5230\u4E0B\u4E00\u6FC0\u6D3B"\u5FAA\u73AF\u5207\u6362\u3002
+            \u7F16\u8F91\u4E2D\u7684 profile\uFF1A<b>${escapeHtml2(editingKey || "")}</b>\u3002<br>
+            \u8FD0\u884C\u65F6\u6FC0\u6D3B\u6001\uFF08\u6301\u4E45\u5316\uFF09\u4EE5 <span style="color:#67c23a">\u6FC0\u6D3B</span> \u6807\u8BB0\uFF1B\u6309 <code>${escapeHtml2(shortcutLabel)}</code> \u6216\u70B9\u4E0A\u9762\u7684"\u5207\u5230\u4E0B\u4E00\u6FC0\u6D3B"\u5FAA\u73AF\u5207\u6362\u3002
           </div>
           <table class="fields-table">
             <colgroup>
@@ -1602,9 +2327,10 @@
     function renderFieldRow(field, pageIdx, fieldIdx) {
       const type = field.type || "input";
       const opts = FIELD_TYPES.map(
-        (t) => `<option value="${t.value}" ${t.value === type ? "selected" : ""}>${escapeHtml(t.label)}</option>`
+        (t) => `<option value="${t.value}" ${t.value === type ? "selected" : ""}>${escapeHtml2(t.label)}</option>`
       ).join("");
-      const selectorTitle = valueHint(type) || "\u70B9\u51FB\u5C55\u5F00\u7F16\u8F91";
+      const baseTitle = valueHint(type) || "\u70B9\u51FB\u5C55\u5F00\u7F16\u8F91";
+      const selectorTitle = field.labelText ? `${baseTitle}\uFF08label \u515C\u5E95\uFF1A${field.labelText}\uFF09` : baseTitle;
       return `
       <tr data-field-row="${fieldIdx}">
         <td class="type-col">
@@ -1631,7 +2357,7 @@
       const baseAttrs = `data-field="value" data-pi="${pageIdx}" data-fi="${fieldIdx}"`;
       if (t === "switch") {
         const checked = !!v ? "checked" : "";
-        return `<label style="display:flex;align-items:center;gap:6px;padding-top:6px"><input type="checkbox" ${baseAttrs} ${checked}/> ${escapeHtml(getFieldTypeLabel(t))}</label>`;
+        return `<label style="display:flex;align-items:center;gap:6px;padding-top:6px"><input type="checkbox" ${baseAttrs} ${checked}/> ${escapeHtml2(getFieldTypeLabel(t))}</label>`;
       }
       if (t === "checkbox") {
         let displayValue;
@@ -1684,6 +2410,13 @@
       target.addEventListener(type, handler, opts);
       registeredListeners.push({ target, type, handler, opts });
     }
+    function off(target, type, handler, opts) {
+      target.removeEventListener(type, handler, opts);
+      const idx = registeredListeners.findIndex(
+        (l) => l.target === target && l.type === type && l.handler === handler
+      );
+      if (idx >= 0) registeredListeners.splice(idx, 1);
+    }
     function showToast(text, type = "") {
       const t = document.createElement("div");
       t.className = `toast ${type}`;
@@ -1695,6 +2428,97 @@
       if (!s) return false;
       const trimmed = s.trim();
       return /^<[a-zA-Z!]/.test(trimmed) || /^<\/[a-zA-Z]/.test(trimmed);
+    }
+    function updateShortcutHint(path) {
+      const hint = shadow.querySelector(`[data-shortcut-warning="${path}"]`);
+      if (!hint) return;
+      const v = validateShortcut(getPath(state.config, path), detectPlatform());
+      hint.textContent = v.message || "\u70B9\u51FB\u540E\u6309\u4E0B\u65B0\u7684\u7EC4\u5408\u952E\uFF1BBackspace \u6E05\u7A7A\uFF08\u7981\u7528\uFF09";
+      hint.classList.toggle("warn", v.level === "warn");
+      hint.classList.toggle("error", v.level === "error");
+    }
+    function stopShortcutRecording() {
+      const path = state.recordingShortcut;
+      if (!path) return;
+      const input = shadow.querySelector(`[data-shortcut-recorder="${path}"]`);
+      if (input) {
+        input.classList.remove("recording");
+        input.value = formatShortcutLabel(getPath(state.config, path));
+      }
+      state.recordingShortcut = null;
+      updateShortcutHint(path);
+    }
+    function bindShortcutRecorder() {
+      on(shadow, "click", (e) => {
+        var _a3, _b;
+        const input = (_b = (_a3 = e.target).closest) == null ? void 0 : _b.call(_a3, "[data-shortcut-recorder]");
+        if (!input) return;
+        const path = input.dataset.shortcutRecorder;
+        if (state.recordingShortcut && state.recordingShortcut !== path) {
+          stopShortcutRecording();
+        }
+        state.recordingShortcut = path;
+        input.classList.add("recording");
+        input.value = "\u6309\u4E0B\u7EC4\u5408\u952E\u2026";
+        input.focus();
+      });
+      on(
+        shadow,
+        "keydown",
+        (e) => {
+          const path = state.recordingShortcut;
+          if (!path) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.key === "Escape") {
+            stopShortcutRecording();
+            return;
+          }
+          if (e.key === "Backspace" || e.key === "Delete") {
+            const empty = { key: "", code: "", ctrl: false, alt: false, shift: false, meta: false };
+            setPath(state.config, path, empty);
+            state.recordingShortcut = null;
+            const input2 = shadow.querySelector(`[data-shortcut-recorder="${path}"]`);
+            if (input2) {
+              input2.classList.remove("recording");
+              input2.value = formatShortcutLabel(empty);
+            }
+            updateShortcutHint(path);
+            return;
+          }
+          if (["Control", "Shift", "Alt", "Meta", "AltGraph", "CapsLock"].includes(e.key)) {
+            return;
+          }
+          const sc = shortcutFromEvent(e);
+          if (!sc) return;
+          const v = validateShortcut(sc, detectPlatform());
+          if (!v.ok) {
+            showToast(v.message, "error");
+            const hint = shadow.querySelector(`[data-shortcut-warning="${path}"]`);
+            if (hint) {
+              hint.textContent = v.message;
+              hint.classList.add("error");
+            }
+            return;
+          }
+          setPath(state.config, path, sc);
+          state.recordingShortcut = null;
+          const input = shadow.querySelector(`[data-shortcut-recorder="${path}"]`);
+          if (input) {
+            input.classList.remove("recording");
+            input.value = formatShortcutLabel(sc);
+          }
+          updateShortcutHint(path);
+          if (v.level === "warn") showToast(v.message, "warn");
+        },
+        true
+      );
+      on(shadow, "focusout", (e) => {
+        var _a3, _b;
+        if (state.recordingShortcut && ((_b = (_a3 = e.target) == null ? void 0 : _a3.dataset) == null ? void 0 : _b.shortcutRecorder) === state.recordingShortcut) {
+          stopShortcutRecording();
+        }
+      });
     }
     function bindGlobal() {
       on(shadow, "input", (e) => {
@@ -1963,47 +2787,137 @@
       }
     }
     function openSelectorEditor(triggerInput) {
+      var _a3, _b, _c;
       if (!triggerInput) return;
-      const pi = triggerInput.dataset.pi;
-      const fi = triggerInput.dataset.fi;
+      const pi = Number(triggerInput.dataset.pi);
+      const fi = Number(triggerInput.dataset.fi);
+      const page = state.config.PAGE_CONFIGS[pi];
+      const profileKey = getEditingProfileKey(pi);
+      const field = (_c = (_b = (_a3 = page == null ? void 0 : page.profiles) == null ? void 0 : _a3[profileKey]) == null ? void 0 : _b.fields) == null ? void 0 : _c[fi];
+      const initial2 = triggerInput.value || "";
+      const initialLabel = (field == null ? void 0 : field.labelText) || "";
       const overlay = document.createElement("div");
       overlay.className = "selector-overlay";
-      const initial2 = triggerInput.value || "";
       overlay.innerHTML = `
-    <div class="selector-modal" role="dialog" aria-label="\u7F16\u8F91 CSS \u9009\u62E9\u5668">
-      <h3>\u7F16\u8F91 CSS \u9009\u62E9\u5668</h3>
-      <textarea data-role="selector-textarea" spellcheck="false" autocomplete="off"></textarea>
-      <div class="hint">\u652F\u6301\u6362\u884C\uFF1B\u4FDD\u5B58\u540E\u4F1A\u5199\u56DE\u8868\u683C\u884C\u3002Cmd/Ctrl+Enter \u4FDD\u5B58\uFF0CEsc \u53D6\u6D88\u3002</div>
-      <div class="actions">
-        <button type="button" class="btn" data-role="cancel">\u53D6\u6D88</button>
-        <button type="button" class="btn primary" data-role="save">\u4FDD\u5B58</button>
+      <div class="selector-modal" role="dialog" aria-label="\u7F16\u8F91 CSS \u9009\u62E9\u5668">
+        <h3>\u7F16\u8F91 CSS \u9009\u62E9\u5668</h3>
+        <div class="selector-toolbar">
+          <button type="button" class="btn sm" data-role="pick">\u{1F3AF} \u62FE\u53D6\u9875\u9762\u5143\u7D20</button>
+          <span class="hint">\u70B9\u51FB\u9875\u9762\u5143\u7D20\u81EA\u52A8\u751F\u6210\u5019\u9009\u9009\u62E9\u5668\u5E76\u63A8\u8350 type</span>
+        </div>
+        <div class="selector-candidates" data-role="candidates" style="display:none"></div>
+        <textarea data-role="selector-textarea" spellcheck="false" autocomplete="off"></textarea>
+        <div class="hint">\u652F\u6301\u6362\u884C\uFF1B\u4FDD\u5B58\u540E\u5199\u56DE\u8868\u683C\u884C\u3002Cmd/Ctrl+Enter \u4FDD\u5B58\uFF0CEsc \u53D6\u6D88\u3002</div>
+        <div class="form-row">
+          <label style="width:120px">Label \u6587\u672C\u515C\u5E95</label>
+          <input type="text" data-role="label-text" value="${escapeAttr(initialLabel)}" placeholder="\u53EF\u9009\uFF1Aselector \u627E\u4E0D\u5230\u5143\u7D20\u65F6\u6309\u8868\u5355 label \u6587\u672C\u5B9A\u4F4D"/>
+        </div>
+        <div class="hint" data-role="type-hint"></div>
+        <div class="actions">
+          <button type="button" class="btn" data-role="cancel">\u53D6\u6D88</button>
+          <button type="button" class="btn primary" data-role="save">\u4FDD\u5B58</button>
+        </div>
       </div>
-    </div>
-  `;
+    `;
       const ta = overlay.querySelector('[data-role="selector-textarea"]');
+      const labelInput = overlay.querySelector('[data-role="label-text"]');
+      const candidatesBox = overlay.querySelector('[data-role="candidates"]');
+      const typeHint = overlay.querySelector('[data-role="type-hint"]');
+      const pickBtn = overlay.querySelector('[data-role="pick"]');
       ta.value = initial2;
       shadow.appendChild(overlay);
       requestAnimationFrame(() => {
         ta.focus();
         ta.setSelectionRange(initial2.length, initial2.length);
       });
-      const close = () => {
+      let pendingType = null;
+      let picking = false;
+      let closed = false;
+      function close() {
+        if (closed) return;
+        closed = true;
         overlay.remove();
-        document.removeEventListener("keydown", onKey, true);
-      };
-      const onSave2 = () => {
+        off(shadow, "keydown", onKey, true);
+        off(document, "keydown", onDocKey, true);
+      }
+      function renderCandidates(el) {
+        const candidates = generateSelectorCandidates(el);
+        if (candidates.length === 0) {
+          candidatesBox.style.display = "block";
+          candidatesBox.innerHTML = '<div class="hint">\u65E0\u6CD5\u751F\u6210\u552F\u4E00 CSS \u9009\u62E9\u5668\uFF1B\u53EF\u586B\u5199\u4E0B\u65B9 Label \u6587\u672C\u515C\u5E95\u540E\u4FDD\u5B58\u3002</div>';
+          ta.value = "";
+          return candidates;
+        }
+        candidatesBox.style.display = "flex";
+        const groupName = `cand-${Date.now()}`;
+        candidatesBox.innerHTML = candidates.map(
+          (c, i) => `
+          <label class="candidate-item">
+            <input type="radio" name="${groupName}" value="${escapeAttr(c.selector)}" ${i === 0 ? "checked" : ""}/>
+            <code>${escapeHtml2(c.selector)}</code>
+            <span class="candidate-meta">${escapeHtml2(c.label)} \xB7 \u5339\u914D ${c.matchCount} \u4E2A</span>
+          </label>
+        `
+        ).join("");
+        ta.value = candidates[0].selector;
+        return candidates;
+      }
+      async function onPick() {
+        if (picking) return;
+        picking = true;
+        pickBtn.disabled = true;
+        const prevDisplay = host.style.display;
+        host.style.display = "none";
+        const fab = document.querySelector("[data-autofill-fab]");
+        const prevFabDisplay = fab ? fab.style.display : "";
+        if (fab) fab.style.display = "none";
+        let el = null;
+        try {
+          el = await pickElementFromPage();
+        } finally {
+          host.style.display = prevDisplay;
+          if (fab) fab.style.display = prevFabDisplay;
+          pickBtn.disabled = false;
+          picking = false;
+        }
+        if (!el || closed) return;
+        renderCandidates(el);
+        const recommended = recommendFieldType(el);
+        pendingType = recommended || null;
+        typeHint.textContent = recommended ? `\u5DF2\u81EA\u52A8\u8BC6\u522B type\uFF1A${getFieldTypeLabel(recommended)}\uFF08\u4FDD\u5B58\u540E\u5E94\u7528\u5230\u8868\u683C\uFF0C\u53EF\u518D\u624B\u52A8\u4FEE\u6539\uFF09` : "\u672A\u8BC6\u522B\u5230\u7279\u6B8A\u7EC4\u4EF6\u7C7B\u578B\uFF0C\u4FDD\u6301\u5F53\u524D type";
+        labelInput.value = getLabelTextForElement(el);
+      }
+      function onSave2() {
         const newVal = ta.value;
+        const labelVal = labelInput.value.trim();
+        if (field) {
+          field.selector = newVal;
+          if (labelVal) field.labelText = labelVal;
+          else delete field.labelText;
+        }
         triggerInput.value = newVal;
         triggerInput.dispatchEvent(new Event("input", { bubbles: true }));
+        const baseTitle = valueHint((field == null ? void 0 : field.type) || "input") || "\u70B9\u51FB\u5C55\u5F00\u7F16\u8F91";
+        triggerInput.title = labelVal ? `${baseTitle}\uFF08label \u515C\u5E95\uFF1A${labelVal}\uFF09` : baseTitle;
+        let typeChanged = false;
+        if (field && pendingType && field.type !== pendingType) {
+          field.type = pendingType;
+          field.value = getDefaultValueByType(pendingType);
+          typeChanged = true;
+        }
         close();
-      };
+        if (typeChanged) {
+          render();
+          showToast(`\u5DF2\u81EA\u52A8\u8BC6\u522B type\uFF1A${getFieldTypeLabel(pendingType)}`, "success");
+        }
+      }
       const onCancel = () => close();
       const focusables = () => Array.from(
         overlay.querySelectorAll(
           'textarea, button, [href], input, select, [tabindex]:not([tabindex="-1"])'
         )
       ).filter((el) => !el.hasAttribute("disabled"));
-      const onKey = (e) => {
+      function onKey(e) {
         if (e.key !== "Tab") return;
         const items = focusables();
         if (items.length === 0) return;
@@ -2016,17 +2930,9 @@
           e.preventDefault();
           first.focus();
         }
-      };
-      overlay.addEventListener("click", (e) => {
-        if (e.target === overlay) onCancel();
-        const btn = e.target.closest("[data-role]");
-        if (!btn) return;
-        const role = btn.dataset.role;
-        if (role === "save") onSave2();
-        else if (role === "cancel") onCancel();
-      });
-      on(shadow, "keydown", onKey, true);
-      on(document, "keydown", (e) => {
+      }
+      function onDocKey(e) {
+        if (picking) return;
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
@@ -2036,7 +2942,24 @@
           e.stopPropagation();
           onSave2();
         }
-      }, true);
+      }
+      overlay.addEventListener("click", (e) => {
+        if (e.target === overlay) onCancel();
+        const btn = e.target.closest("[data-role]");
+        if (!btn) return;
+        const role = btn.dataset.role;
+        if (role === "save") onSave2();
+        else if (role === "cancel") onCancel();
+        else if (role === "pick") onPick();
+      });
+      overlay.addEventListener("change", (e) => {
+        const radio = e.target;
+        if (radio && radio.type === "radio" && radio.name.startsWith("cand-")) {
+          ta.value = radio.value;
+        }
+      });
+      on(shadow, "keydown", onKey, true);
+      on(document, "keydown", onDocKey, true);
     }
     function onTest() {
       window.__AUTOFILL_CONFIG__ = state.config;
@@ -2090,6 +3013,15 @@
       host.remove();
       if (activeHost === host) activeHost = null;
     }
+    function getPath(obj, path) {
+      const keys = path.split(".");
+      let cur = obj;
+      for (const k of keys) {
+        if (cur == null || typeof cur !== "object") return void 0;
+        cur = cur[k];
+      }
+      return cur;
+    }
     function setPath(obj, path, value) {
       const keys = path.split(".");
       let cur = obj;
@@ -2099,13 +3031,14 @@
       }
       cur[keys[keys.length - 1]] = value;
     }
-    function escapeHtml(s) {
+    function escapeHtml2(s) {
       return String(s != null ? s : "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
     }
-    const escapeAttr = escapeHtml;
+    const escapeAttr = escapeHtml2;
     render();
     bindTabs();
     bindGlobal();
+    bindShortcutRecorder();
     bindActions();
     bindSelectorEditor();
     document.body.appendChild(host);
@@ -2248,9 +3181,9 @@
     const start = () => {
       setupShortcut();
       setupProfileSwitchShortcut();
+      setupConfigShortcut();
       autoFillIfEnabled();
       mountFloatingButton();
-      setupConfigShortcut();
     };
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", start, { once: true });
@@ -2265,6 +3198,11 @@
     window.addEventListener("autofill:config-updated", () => {
       setupShortcut();
       setupProfileSwitchShortcut();
+      setupConfigShortcut();
+    });
+    window.addEventListener("autofill:profile-changed", (e) => {
+      var _a3;
+      showProfileToast((_a3 = e == null ? void 0 : e.detail) == null ? void 0 : _a3.profile);
     });
     window.__AUTOFILL__ = {
       executeFill,
@@ -2273,19 +3211,31 @@
       getConfig: resolveConfig
     };
   }
-  function setupConfigShortcut() {
-    window.addEventListener("keydown", (e) => {
-      var _a3;
-      if (!e.metaKey || !e.ctrlKey || !e.shiftKey) return;
-      if (e.altKey) return;
-      if ((e.key || "").toLowerCase() !== "k") return;
-      const tag = e.target && e.target.tagName || "";
-      if (tag === "INPUT" || tag === "TEXTAREA" || ((_a3 = e.target) == null ? void 0 : _a3.isContentEditable)) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      openConfigUI();
-    });
+  var profileToastTimer = null;
+  function showProfileToast(profile) {
+    if (typeof document === "undefined" || !document.body || !profile) return;
+    let el = document.querySelector("[data-autofill-toast]");
+    if (!el) {
+      el = document.createElement("div");
+      el.setAttribute("data-autofill-toast", "");
+      el.style.cssText = [
+        "position:fixed",
+        "left:50%",
+        "bottom:24px",
+        "transform:translateX(-50%)",
+        "background:rgba(0,0,0,.82)",
+        "color:#fff",
+        "padding:8px 16px",
+        "border-radius:4px",
+        "font-size:13px",
+        "z-index:2147483647",
+        "pointer-events:none",
+        'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif'
+      ].join(";");
+      document.body.appendChild(el);
+    }
+    el.textContent = `\u5F53\u524D profile\uFF1A${profile}`;
+    clearTimeout(profileToastTimer);
+    profileToastTimer = setTimeout(() => el.remove(), 1600);
   }
 })();

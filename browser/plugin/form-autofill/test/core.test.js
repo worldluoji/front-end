@@ -614,8 +614,8 @@ describe('cycleProfile', () => {
 
     const event = new KeyboardEvent('keydown', {
       key: 'P',
+      altKey: true,
       shiftKey: true,
-      metaKey: true,
       bubbles: true,
     });
     window.dispatchEvent(event);

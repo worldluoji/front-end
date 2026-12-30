@@ -5,6 +5,7 @@
 import {
   setupShortcut,
   setupProfileSwitchShortcut,
+  setupConfigShortcut,
   autoFillIfEnabled,
   executeFill,
   cycleProfile,
@@ -17,9 +18,9 @@ if (typeof window !== 'undefined') {
   const start = () => {
     setupShortcut();
     setupProfileSwitchShortcut();
+    setupConfigShortcut();
     autoFillIfEnabled();
     mountFloatingButton();
-    setupConfigShortcut();
   };
 
   if (document.readyState === 'loading') {
@@ -35,6 +36,10 @@ if (typeof window !== 'undefined') {
     // 配置已更新，重新注册快捷键
     setupShortcut();
     setupProfileSwitchShortcut();
+    setupConfigShortcut();
+  });
+  window.addEventListener('autofill:profile-changed', (e) => {
+    showProfileToast(e?.detail?.profile);
   });
 
   // 暴露给外部（如测试或用户控制台手动触发）
@@ -46,28 +51,39 @@ if (typeof window !== 'undefined') {
   };
 }
 
-/**
- * 配置页专用快捷键：Meta+Ctrl+Shift+K（Win 上是 Win+Ctrl+Shift+K，Mac 上是 Cmd+Ctrl+Shift+K）
- * 冷门组合，避免与浏览器/系统快捷键冲突；同时不使用 Alt，兼容 Mac 的 Option 修饰键用法
- */
-function setupConfigShortcut() {
-  window.addEventListener('keydown', (e) => {
-    if (!e.metaKey || !e.ctrlKey || !e.shiftKey) return;
-    if (e.altKey) return;
-    if ((e.key || '').toLowerCase() !== 'k') return;
-    const tag = (e.target && e.target.tagName) || '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) {
-      return;
-    }
-    e.preventDefault();
-    e.stopPropagation();
-    openConfigUI();
-  });
+let profileToastTimer = null;
+
+function showProfileToast(profile) {
+  if (typeof document === 'undefined' || !document.body || !profile) return;
+  let el = document.querySelector('[data-autofill-toast]');
+  if (!el) {
+    el = document.createElement('div');
+    el.setAttribute('data-autofill-toast', '');
+    el.style.cssText = [
+      'position:fixed',
+      'left:50%',
+      'bottom:24px',
+      'transform:translateX(-50%)',
+      'background:rgba(0,0,0,.82)',
+      'color:#fff',
+      'padding:8px 16px',
+      'border-radius:4px',
+      'font-size:13px',
+      'z-index:2147483647',
+      'pointer-events:none',
+      'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif',
+    ].join(';');
+    document.body.appendChild(el);
+  }
+  el.textContent = `当前 profile：${profile}`;
+  clearTimeout(profileToastTimer);
+  profileToastTimer = setTimeout(() => el.remove(), 1600);
 }
 
 export {
   setupShortcut,
   setupProfileSwitchShortcut,
+  setupConfigShortcut,
   autoFillIfEnabled,
   executeFill,
   cycleProfile,
@@ -102,3 +118,21 @@ export {
   exportConfigJson,
   importConfigJson,
 } from './config-storage.js';
+export {
+  matchShortcut,
+  shortcutFromEvent,
+  formatShortcutLabel,
+  validateShortcut,
+} from './shortcuts.js';
+export {
+  generateSelectorCandidates,
+  getLabelTextForElement,
+  recommendFieldType,
+  normalizeLabelText,
+  isStableId,
+} from './selector-generator.js';
+export {
+  resolveFieldElement,
+  findElementByLabel,
+} from './field-resolver.js';
+export { pickElementFromPage } from './element-picker.js';
