@@ -40,13 +40,13 @@ el.value = 'xxx';          // 走的是被 Vue 替换过的 setter，监听不�
 解法：拿到**原始的、原版** setter，再 `.call(el, value)`：
 
 ```js
-// src/dom-utils.js:8-11
+// src/dom-utils.js（inputValueSetter）
 const inputValueSetter = Object.getOwnPropertyDescriptor(
   HTMLInputElement.prototype,
   'value'
 )?.set;
 
-// src/dom-utils.js:23
+// src/dom-utils.js → setNativeValue()
 export function setNativeValue(el, value) {
   const setter = el.tagName === 'TEXTAREA' ? textareaValueSetter : inputValueSetter;
   if (setter) {
@@ -60,7 +60,7 @@ export function setNativeValue(el, value) {
 绕过了拦截后，还要主动派 `input` + `change` 事件让 `@input` / `@change` 监听器跑：
 
 ```js
-// src/dom-utils.js:36
+// src/dom-utils.js → triggerInputEvents()
 export function triggerInputEvents(el) {
   el.dispatchEvent(new Event('input',  { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -81,7 +81,7 @@ el-select / el-cascader / el-date-picker 这类组件的值不在 input 上，�
 代码模式（`fillElSelect`）：
 
 ```js
-// src/fillers/element-plus.js:134-181
+// src/fillers/element-plus.js → fillElSelect()
 async function fillElSelect(el, value) {
   const container = findElSelectContainer(el);     // 找最近的 .el-select
   const input = container.querySelector(SELECTOR.elSelectInput);
@@ -125,7 +125,7 @@ async function fillElSelect(el, value) {
 
 **关键工具**：
 
-- `observeUntil(predicate, timeout)`（src/dom-utils.js:80）—— 用 `MutationObserver` 监听 body，等 `predicate` 返回真值（找到可见 panel），超时后强制 resolve
+- `observeUntil(visibleCheck, timeout)`（`src/dom-utils.js`）—— 用 `MutationObserver` 监听 body，等 `predicate` 返回真值（找到可见 panel），超时后强制 resolve
 - `wait(10)` / `wait(30)` —— 等 EP 内部的 Vue 异步更新跑完 + CSS 过渡
 - 派 `mousedown` 而不是只点 `click` —— EP 的 clickoutside 指令只听 mousedown，缺它面板不会关
 
@@ -133,7 +133,7 @@ el-cascader 是同一个模式的应用：依次点多层菜单的面板节点�
 
 ## 核心原理 3：match 阶段的精确分流
 
-EP 的 `match`（src/fillers/element-plus.js:496）按 `type` + 容器精确判断：
+EP 的 `match`（`src/fillers/element-plus.js` 中 `elementPlusFiller.match`）按 `type` + 容器精确判断：
 
 ```js
 match(el, item) {
@@ -165,7 +165,7 @@ match(el, item) {
 Element Plus 在 2.6 重构了大量 class 名（从 `el-input__inner` 到 `el-select__wrapper` 等）。脚本里用**复合选择器**同时覆盖两个版本：
 
 ```js
-// src/fillers/element-plus.js:17-22
+// src/fillers/element-plus.js → SELECTOR
 const SELECTOR = {
   elSelect:        '.el-select',
   elSelectInput:   '.el-input__inner, .el-select__input',   // 2.5- / 2.6+
@@ -183,7 +183,7 @@ const SELECTOR = {
 填充失败时，原脚本只派 blur 就 return —— 面板**仍然 visible**。下一次填充走 `getVisibleDropdown` 时，它按 DOM 顺序返回**第一个可见 panel**，可能拿到错的：
 
 ```js
-// src/fillers/element-plus.js:63
+// src/fillers/element-plus.js → getVisibleDropdown()
 function getVisibleDropdown() {
   const dropdowns = document.querySelectorAll(SELECTOR.elSelectDropdown);
   for (const d of dropdowns) {
@@ -195,7 +195,7 @@ function getVisibleDropdown() {
 }
 ```
 
-修复（`closeOpenSelectDropdowns` / `closeOpenCascaderPanels`，src/fillers/element-plus.js:99 / 120）：在 body 上派 mousedown + click 触发 EP 内部的 clickoutside 关闭逻辑。
+修复（`closeOpenSelectDropdowns` / `closeOpenCascaderPanels`，位于 `src/fillers/element-plus.js`）：在 body 上派 mousedown + click 触发 EP 内部的 clickoutside 关闭逻辑。
 
 两处调用：
 

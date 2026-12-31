@@ -9,7 +9,9 @@
 - **多页面配置**，按 URL pattern 匹配（支持字符串包含 / 正则）
 - **并行组**（可选）— 显式声明同名字段并发填充，默认保持顺序以保护 select 级联 / 输入框联动等依赖
 - 配置保存到 localStorage，跨设备可导入导出 JSON
-- 走"原生 setter + 触发 input 事件"机制，Vue 2 / Vue 3 / React 的 v-model 都能感知
+- 走"原生 setter + 触发 input 事件"机制，Vue 2 / Vue 3 的 v-model 与 React 受控组件都能感知
+
+> 深入原理见 [`docs/element-plus-filling.md`](./docs/element-plus-filling.md)（Element Plus 组件填充）与 [`docs/happy-dom.md`](./docs/happy-dom.md)（测试环境）；所属文档库入口见 [根 README](../README.md)。
 
 ## 快速开始
 

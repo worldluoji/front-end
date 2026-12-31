@@ -4,10 +4,12 @@
 
 ## 功能特性
 
-- 点击扩展图标进入「选取元素」模式
+- 点击扩展图标进入「选取元素」模式（`background.js` 通过 `chrome.scripting.executeScript` 按需注入 `content.js`）
 - 自动优先使用语义化属性：`data-testid`、`aria-label`、`placeholder`、`name`、`title`、`id`
-- 属性无法构成唯一选择器时，回退为最短的 `:nth-of-type` 路径
-- 结果输出到浏览器控制台，并通过弹窗展示
+- 属性无法构成唯一选择器时，回退为最短的 `:nth-of-type` 路径（从 `body` 开始锚定）
+- 结果输出到浏览器控制台，并通过 `alert` 弹窗展示
+- 最小权限：只声明 `activeTab` + `scripting`，没有常驻 Content Script 和多余 host 权限
+- 限制：只处理主文档普通 DOM，不穿透 Shadow DOM 或跨域 iframe；动态 ID（如 `el-id-*`、`:r*:`）在 `id` 优先级中会被优先检查，若页面存在唯一但动态的 id，生成结果可能不稳定，建议优先让页面提供 `data-testid`
 
 ## 文件结构
 
@@ -39,3 +41,9 @@ selector-picker-extension/
 4. 插件会自动生成稳定的选择器：
    - 控制台（F12）输出完整选择器
    - 弹窗显示选择器内容，方便复制
+
+## 相关笔记
+
+- [稳定定位元素](../docs/08-稳定定位元素.md)
+- [manifest 字段说明](../docs/04-manifest.md)
+- [三个核心组件与通信](../docs/02-核心组件.md)
