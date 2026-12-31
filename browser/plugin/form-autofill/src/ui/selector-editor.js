@@ -9,7 +9,7 @@ import {
   recommendFieldType,
 } from '../selector-generator.js';
 import { pickElementFromPage } from '../element-picker.js';
-import { escapeAttr } from './helpers.js';
+import { escapeAttr, escapeHtml } from './helpers.js';
 import { valueHint } from './render.js';
 
 export function openSelectorEditor({

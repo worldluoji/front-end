@@ -335,7 +335,7 @@ src/
   element-picker.js        页面元素拾取悬浮层
   core.js                  tryFill / executeFill / autoFillIfEnabled / setupShortcut / cycleProfile / setupProfileSwitchShortcut
   index.js                 入口：装配、浮动按钮、油猴菜单命令、window.__AUTOFILL__
-test/                      Vitest 单测（283 个）
+test/                      Vitest 单测（287 个）
 build.js                   esbuild 打包脚本
 form-auto-fill.user.js     打包产物（直接给油猴用）
 user-script-header.txt     油猴 metadata header

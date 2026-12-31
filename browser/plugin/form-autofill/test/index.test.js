@@ -25,6 +25,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   document.body.innerHTML = '';
+  delete window.__AUTOFILL_CONFIG__;
 });
 
 describe('入口装配（index.js）', () => {
@@ -91,6 +92,53 @@ describe('入口装配（index.js）', () => {
       20
     );
     expect(input.value).toBe('temp');
+    expect(window.__AUTOFILL_CONFIG__).toBe(prev);
+  });
+
+  it('连续两次测试填充串行执行，且最终恢复全局配置', async () => {
+    const prev = { PAGE_CONFIGS: [], marker: 'sentinel' };
+    window.__AUTOFILL_CONFIG__ = prev;
+    const a = document.createElement('input');
+    a.id = 'temp-a';
+    const b = document.createElement('input');
+    b.id = 'temp-b';
+    document.body.append(a, b);
+
+    const makeConfig = (selector, value) => ({
+      PAGE_CONFIGS: [
+        {
+          name: '临时',
+          urlPattern: '/idx',
+          profiles: {
+            default: {
+              fields: [{ selector, value, type: 'input' }],
+            },
+          },
+        },
+      ],
+    });
+
+    window.dispatchEvent(
+      new CustomEvent('autofill:execute-fill', {
+        detail: { profile: 'default', config: makeConfig('#temp-a', 'A') },
+      })
+    );
+    window.dispatchEvent(
+      new CustomEvent('autofill:execute-fill', {
+        detail: { profile: 'default', config: makeConfig('#temp-b', 'B') },
+      })
+    );
+
+    await waitFor(
+      () =>
+        a.value === 'A'
+        && b.value === 'B'
+        && window.__AUTOFILL_CONFIG__ === prev,
+      1000,
+      20
+    );
+    expect(a.value).toBe('A');
+    expect(b.value).toBe('B');
     expect(window.__AUTOFILL_CONFIG__).toBe(prev);
   });
 

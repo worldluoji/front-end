@@ -320,18 +320,22 @@ export function autoFillIfEnabled() {
     });
   };
 
-  const observer = new MutationObserver(() => {
+  const scheduleCheck = () => {
     if (done || autoObserver !== observer || autoCheckTimer != null) return;
     autoCheckTimer = setTimeout(() => {
       autoCheckTimer = null;
       check();
     }, 0);
-  });
+  };
+  const observer = new MutationObserver(scheduleCheck);
   autoObserver = observer;
 
   const startObserving = () => {
     if (autoObserver !== observer || done) return;
     observer.observe(document.body, { childList: true, subtree: true });
+    // 脚本在 document-end 执行时表单可能已经渲染完毕，后续不会再有 DOM 变动；
+    // 开始监听后主动检查一次，避免静态页面永远等不到 MutationObserver 回调。
+    scheduleCheck();
   };
   if (document.body) {
     startObserving();

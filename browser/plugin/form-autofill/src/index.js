@@ -15,6 +15,7 @@ import { STORAGE_KEY, PROFILE_STORAGE_KEY } from './config-storage.js';
 import { openConfigUI, mountFloatingButton } from './config-ui.js';
 
 let locationWatcherInstalled = false;
+let tempFillQueue = Promise.resolve();
 
 // 仅在浏览器中执行
 if (typeof window !== 'undefined') {
@@ -36,22 +37,30 @@ if (typeof window !== 'undefined') {
 
   // 监听 UI 发出的事件
   window.addEventListener('autofill:open-config', () => openConfigUI());
-  window.addEventListener('autofill:execute-fill', async (e) => {
+  window.addEventListener('autofill:execute-fill', (e) => {
     // 配置页“测试填充”带 config 进来：只在本次填充期间临时覆盖，结束立即恢复，
-    // 避免永久污染 window.__AUTOFILL_CONFIG__（其优先级高于已保存配置）
+    // 避免永久污染 window.__AUTOFILL_CONFIG__（其优先级高于已保存配置）。
+    // 串行化多次测试填充，防止前一次恢复全局覆盖时打断后一次排队的填充。
     const detail = e?.detail || {};
     const hasTempConfig = detail.config && typeof detail.config === 'object';
-    const hadPrev = Object.prototype.hasOwnProperty.call(window, '__AUTOFILL_CONFIG__');
-    const prev = window.__AUTOFILL_CONFIG__;
-    if (hasTempConfig) window.__AUTOFILL_CONFIG__ = detail.config;
-    try {
-      await executeFill(detail.profile);
-    } finally {
-      if (hasTempConfig) {
-        if (hadPrev) window.__AUTOFILL_CONFIG__ = prev;
-        else delete window.__AUTOFILL_CONFIG__;
-      }
-    }
+    tempFillQueue = tempFillQueue
+      .then(async () => {
+        const hadPrev = Object.prototype.hasOwnProperty.call(window, '__AUTOFILL_CONFIG__');
+        const prev = window.__AUTOFILL_CONFIG__;
+        if (hasTempConfig) window.__AUTOFILL_CONFIG__ = detail.config;
+        try {
+          await executeFill(detail.profile);
+        } finally {
+          if (hasTempConfig) {
+            if (hadPrev) window.__AUTOFILL_CONFIG__ = prev;
+            else delete window.__AUTOFILL_CONFIG__;
+          }
+        }
+      })
+      .catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error('[自动填充] 执行测试填充失败：', err);
+      });
   });
   window.addEventListener('autofill:config-updated', () => {
     // 配置已更新：重新注册快捷键 + 重建自动填充观察器（开关/字段可能变化）
@@ -86,7 +95,11 @@ function setupLocationWatcher() {
   if (typeof window === 'undefined' || locationWatcherInstalled) return;
   locationWatcherInstalled = true;
 
+  let lastHref = window.location.href;
   const onLocationChange = () => {
+    // 有些库会原地 replaceState 同一 URL；href 没变就不必重建 observer
+    if (window.location.href === lastHref) return;
+    lastHref = window.location.href;
     // SPA 路由切换后重新评估 autoFill（匹配新页面配置 / 停止旧观察器）
     autoFillIfEnabled();
   };

@@ -52,25 +52,49 @@ function clampFabPosition(pos) {
   };
 }
 
+let fabResizeCleanup = null;
+
+function buildFabTitle() {
+  return `自动填充配置 · ${formatShortcutLabel(
+    resolveConfig().SHORTCUT_OPEN_CONFIG
+  )}（可拖动）`;
+}
+
+function unmountFloatingButton() {
+  const existing = document.querySelector('[data-autofill-fab]');
+  if (existing) existing.remove();
+  if (fabResizeCleanup) {
+    fabResizeCleanup();
+    fabResizeCleanup = null;
+  }
+}
+
 /**
  * 创建浮动按钮（可拖动，位置持久化）
  */
 export function mountFloatingButton() {
   if (!document.body) return;
   if (resolveConfig().SHOW_FLOATING_BUTTON === false) {
-    const existing = document.querySelector('[data-autofill-fab]');
-    if (existing) existing.remove();
+    unmountFloatingButton();
     return;
   }
-  if (document.querySelector('[data-autofill-fab]')) return;
+  const existing = document.querySelector('[data-autofill-fab]');
+  if (existing) {
+    // 配置更新后刷新快捷键提示，不重建按钮
+    existing.title = buildFabTitle();
+    return;
+  }
+  // 按钮被页面移除（如 SPA 替换 body）后重新挂载：先清掉旧 resize 监听，避免累积
+  if (fabResizeCleanup) {
+    fabResizeCleanup();
+    fabResizeCleanup = null;
+  }
 
   const btn = document.createElement('button');
   btn.setAttribute('data-autofill-fab', '');
   btn.setAttribute('aria-label', '自动填充配置');
   btn.textContent = '⚙';
-  btn.title = `自动填充配置 · ${formatShortcutLabel(
-    resolveConfig().SHORTCUT_OPEN_CONFIG
-  )}（可拖动）`;
+  btn.title = buildFabTitle();
 
   const saved = readFabPosition();
   const pos = clampFabPosition(saved || defaultFabPosition());
@@ -179,14 +203,16 @@ export function mountFloatingButton() {
   });
 
   // 窗口缩小/旋转后把按钮重新夹回视口内，避免位置持久化导致按钮跑到屏幕外
-  window.addEventListener('resize', () => {
+  const onResize = () => {
     const left = parseInt(btn.style.left, 10);
     const top = parseInt(btn.style.top, 10);
     if (!Number.isFinite(left) || !Number.isFinite(top)) return;
     const clamped = clampFabPosition({ left, top });
     btn.style.left = `${clamped.left}px`;
     btn.style.top = `${clamped.top}px`;
-  });
+  };
+  window.addEventListener('resize', onResize);
+  fabResizeCleanup = () => window.removeEventListener('resize', onResize);
 
   document.body.appendChild(btn);
 }

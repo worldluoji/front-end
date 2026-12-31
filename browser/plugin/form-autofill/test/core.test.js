@@ -923,6 +923,19 @@ describe('autoFillIfEnabled', () => {
     expect(i1.value).toBe('');
   });
 
+  it('元素在调用 autoFillIfEnabled 之前已存在时也会填充', async () => {
+    const i1 = document.createElement('input');
+    i1.id = 'f1';
+    const i2 = document.createElement('input');
+    i2.id = 'f2';
+    document.body.append(i1, i2);
+    // 不再产生任何 DOM 变动，验证启动后的首次主动检查
+    autoFillIfEnabled();
+    await waitFor(() => i1.value === 'a' && i2.value === 'b', 1000, 20);
+    expect(i1.value).toBe('a');
+    expect(i2.value).toBe('b');
+  });
+
   it('关闭后重新开启并再次调用 autoFillIfEnabled 会开始观察填充', async () => {
     window.__AUTOFILL_CONFIG__.AUTO_FILL_ON_LOAD = false;
     autoFillIfEnabled();

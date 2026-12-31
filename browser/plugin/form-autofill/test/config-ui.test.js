@@ -97,6 +97,28 @@ describe('mountFloatingButton', () => {
     mountFloatingButton();
     expect(document.querySelector('[data-autofill-fab]')).toBeNull();
   });
+
+  it('配置更新后再次挂载会刷新标题里的打开配置快捷键', () => {
+    mountFloatingButton();
+    const btn = document.querySelector('[data-autofill-fab]');
+    expect(btn.title).toContain('Alt+Shift+K');
+
+    localStorage.setItem(
+      'form_autofill_config_v3',
+      JSON.stringify({
+        SHORTCUT_OPEN_CONFIG: {
+          key: 'J',
+          code: 'KeyJ',
+          ctrl: true,
+          alt: true,
+          shift: false,
+          meta: false,
+        },
+      })
+    );
+    mountFloatingButton();
+    expect(btn.title).toContain('Ctrl+Alt+J');
+  });
 });
 
 describe('openConfigUI', () => {
@@ -308,6 +330,29 @@ describe('openConfigUI - selector 编辑器', () => {
     const fields =
       saved.PAGE_CONFIGS[0].profiles.default.fields;
     expect(fields[0].labelText).toBe('用户名');
+  });
+
+  it('拾取页面元素后渲染候选并写回 selector（不抛 ReferenceError）', async () => {
+    openConfigUI();
+    const root = getUiRoot();
+    root.querySelectorAll('.tabs button')[1].click();
+    root.querySelectorAll('.list-item')[0].click();
+    root.querySelector('input[data-field="selector"]').click();
+
+    const target = document.createElement('input');
+    target.id = 'pick-target';
+    document.body.appendChild(target);
+
+    root.querySelector('[data-role="pick"]').click();
+    target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    const candidate = root.querySelector('.candidate-item');
+    expect(candidate).toBeTruthy();
+    expect(candidate.textContent).toContain('#pick-target');
+    expect(root.querySelector('[data-role="selector-textarea"]').value).toBe('#pick-target');
   });
 
   it('点击遮罩关闭编辑器', () => {
