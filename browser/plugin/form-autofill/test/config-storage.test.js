@@ -62,7 +62,8 @@ describe('normalizeConfig', () => {
     const c = normalizeConfig({});
     expect(c.AUTO_FILL_ON_LOAD).toBe(DEFAULT_CONFIG.AUTO_FILL_ON_LOAD);
     expect(c.SHORTCUT).toEqual(DEFAULT_CONFIG.SHORTCUT);
-    expect(c.PAGE_CONFIGS).toEqual([]);
+    // 与 resolveConfig 保持一致：缺失 PAGE_CONFIGS 时回退默认示例页
+    expect(c.PAGE_CONFIGS).toEqual(DEFAULT_CONFIG.PAGE_CONFIGS);
   });
 
   it('字段缺失值用空字符串或空数组', () => {
@@ -152,6 +153,34 @@ describe('normalizeConfig', () => {
     expect(c.PAGE_CONFIGS[0].profiles.default.fields[0].type).toBe('input');
   });
 
+  it('字符串形式的 /regex/ 归一化为 RegExp，空 urlPattern 归一化为空字符串', () => {
+    const c = normalizeConfig({
+      PAGE_CONFIGS: [
+        { name: 'R', urlPattern: '/\\/user\\/(profile|edit)/', profiles: { default: { fields: [] } } },
+        { name: 'E', urlPattern: '   ', profiles: { default: { fields: [] } } },
+        { name: 'P', urlPattern: '/order/apply', profiles: { default: { fields: [] } } },
+      ],
+    });
+    expect(c.PAGE_CONFIGS[0].urlPattern).toBeInstanceOf(RegExp);
+    expect(c.PAGE_CONFIGS[0].urlPattern.test('https://x.com/user/edit')).toBe(true);
+    expect(c.PAGE_CONFIGS[1].urlPattern).toBe('');
+    // 普通路径字符串保持字符串（按 includes 匹配）
+    expect(c.PAGE_CONFIGS[2].urlPattern).toBe('/order/apply');
+  });
+
+  it('saveStoredConfig 保存 RegExp，读取归一化后仍是 RegExp', () => {
+    const cfg = normalizeConfig({
+      PAGE_CONFIGS: [
+        { name: 'R', urlPattern: /\/order\/(apply|edit)/, fields: [] },
+      ],
+    });
+    expect(saveStoredConfig(cfg)).toBe(true);
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    expect(raw.PAGE_CONFIGS[0].urlPattern).toBe('/\\/order\\/(apply|edit)/');
+    const reloaded = normalizeConfig(loadStoredConfig());
+    expect(reloaded.PAGE_CONFIGS[0].urlPattern).toBeInstanceOf(RegExp);
+  });
+
   it('SHORTCUT_PROFILE_SWITCH 缺省走默认', () => {
     const c = normalizeConfig({});
     expect(c.SHORTCUT_PROFILE_SWITCH).toEqual(DEFAULT_CONFIG.SHORTCUT_PROFILE_SWITCH);
@@ -234,12 +263,15 @@ describe('import / export', () => {
     expect(JSON.parse(json)).toEqual(safeConfig);
   });
 
-  it('exportConfigJson 对 RegExp 退化为 {}', () => {
+  it('exportConfigJson 把 RegExp 序列化为 /source/flags，并可经 import 还原', () => {
     const json = exportConfigJson(DEFAULT_CONFIG);
     const parsed = JSON.parse(json);
-    // JSON 不能序列化 RegExp → 验证其他字段仍在
     expect(parsed.PAGE_CONFIGS[0].name).toBe('用户信息页（示例）');
-    expect(parsed.PAGE_CONFIGS[0].urlPattern).toEqual({});
+    expect(parsed.PAGE_CONFIGS[0].urlPattern).toBe('/\\/user\\/(profile|edit)/');
+
+    const reimported = importConfigJson(json);
+    expect(reimported.PAGE_CONFIGS[0].urlPattern).toBeInstanceOf(RegExp);
+    expect(reimported.PAGE_CONFIGS[0].urlPattern.test('https://x.com/user/edit')).toBe(true);
   });
 
   it('importConfigJson 解析并规范化', () => {
@@ -293,6 +325,57 @@ describe('active profile 读写', () => {
     const p = makePage();
     expect(setActiveProfile(p, 'nope')).toBe(false);
     expect(getActiveProfile(p)).toBe('default'); // 未变
+  });
+
+  it('有 id 的页面按 id 存储，改页面名后激活态不丢', () => {
+    const p = {
+      id: 'page-abc',
+      name: '旧名字',
+      urlPattern: '/a',
+      profiles: { default: { fields: [] }, demo: { fields: [] } },
+    };
+    expect(setActiveProfile(p, 'demo')).toBe(true);
+    expect(JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY))).toEqual({
+      'page-abc': 'demo',
+    });
+    const renamed = { ...p, name: '新名字' };
+    expect(getActiveProfile(renamed)).toBe('demo');
+  });
+
+  it('两个同名页面靠 id 区分激活 profile', () => {
+    const p1 = {
+      id: 'page-1',
+      name: '同名页',
+      urlPattern: '/a',
+      profiles: { default: { fields: [] }, a: { fields: [] } },
+    };
+    const p2 = {
+      id: 'page-2',
+      name: '同名页',
+      urlPattern: '/b',
+      profiles: { default: { fields: [] }, b: { fields: [] } },
+    };
+    expect(setActiveProfile(p1, 'a')).toBe(true);
+    expect(setActiveProfile(p2, 'b')).toBe(true);
+    expect(getActiveProfile(p1)).toBe('a');
+    expect(getActiveProfile(p2)).toBe('b');
+  });
+
+  it('旧版按页面 name 存的激活态会自动迁移到 id key', () => {
+    const page = {
+      id: 'page-new',
+      name: '旧页面',
+      urlPattern: '/old',
+      profiles: { default: { fields: [] }, demo: { fields: [] } },
+    };
+    localStorage.setItem(
+      PROFILE_STORAGE_KEY,
+      JSON.stringify({ 旧页面: 'demo' })
+    );
+    expect(getActiveProfile(page)).toBe('demo');
+    expect(JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY))).toEqual({
+      'page-new': 'demo',
+    });
   });
 
   it('持久化值指向已删除的 profile 时回退到 default', () => {

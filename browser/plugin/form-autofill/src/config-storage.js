@@ -2,10 +2,20 @@
  * 配置存储（localStorage）
  */
 
-import { DEFAULT_CONFIG, LEGACY_DEFAULT_SHORTCUTS } from './config.js';
-import { normalizeShortcut } from './shortcuts.js';
+import { normalizeConfig } from './config.js';
+
+export { normalizeConfig };
 
 export const STORAGE_KEY = 'form_autofill_config_v3';
+
+/**
+ * JSON.stringify 的 replacer：把 RegExp 序列化为 `/source/flags` 字符串，
+ * 读取时由 normalizeConfig 再解析回 RegExp（否则会退化成 `{}`）。
+ */
+function configJsonReplacer(key, value) {
+  if (value instanceof RegExp) return value.toString();
+  return value;
+}
 export const PROFILE_STORAGE_KEY = 'form_autofill_active_profiles';
 
 function hasLocalStorage() {
@@ -64,7 +74,7 @@ export function loadStoredConfig() {
 export function saveStoredConfig(config) {
   if (!hasLocalStorage()) return false;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(config, configJsonReplacer));
     return true;
   } catch (e) {
     // eslint-disable-next-line no-console
@@ -82,91 +92,8 @@ export function clearStoredConfig() {
   }
 }
 
-/**
- * 校验并规范化配置（确保所有必要字段存在）
- * @param {object} raw
- * @returns {object}
- */
-export function normalizeConfig(raw) {
-  const base = DEFAULT_CONFIG;
-  if (!raw || typeof raw !== 'object') return structuredClone(base);
-  return {
-    AUTO_FILL_ON_LOAD:
-      typeof raw.AUTO_FILL_ON_LOAD === 'boolean'
-        ? raw.AUTO_FILL_ON_LOAD
-        : base.AUTO_FILL_ON_LOAD,
-    SHORTCUT: normalizeShortcut(
-      raw.SHORTCUT,
-      base.SHORTCUT,
-      LEGACY_DEFAULT_SHORTCUTS.SHORTCUT
-    ),
-    SHORTCUT_PROFILE_SWITCH: normalizeShortcut(
-      raw.SHORTCUT_PROFILE_SWITCH,
-      base.SHORTCUT_PROFILE_SWITCH,
-      LEGACY_DEFAULT_SHORTCUTS.SHORTCUT_PROFILE_SWITCH
-    ),
-    SHORTCUT_OPEN_CONFIG: normalizeShortcut(
-      raw.SHORTCUT_OPEN_CONFIG,
-      base.SHORTCUT_OPEN_CONFIG
-    ),
-    PAGE_CONFIGS: Array.isArray(raw.PAGE_CONFIGS)
-      ? raw.PAGE_CONFIGS.map((p) => normalizePage(p))
-      : [],
-  };
-}
-
-function normalizeField(f) {
-  let t = typeof f?.type === 'string' ? f.type : 'input';
-  // 兼容旧版 type：v3.1 之前有 checkbox-group / radio-group，已合并到单 type
-  if (t === 'checkbox-group') t = 'checkbox';
-  if (t === 'radio-group') t = 'radio';
-  const result = {
-    selector: typeof f?.selector === 'string' ? f.selector : '',
-    value: f?.value ?? '',
-    type: t,
-  };
-  // 可选：并行组名（同名字段并发填充；空串视为未分组）
-  if (typeof f?.parallelGroup === 'string') {
-    const trimmed = f.parallelGroup.trim();
-    if (trimmed) result.parallelGroup = trimmed;
-  }
-  // 可选：label 文本兜底（selector 找不到元素时按表单 label 定位）
-  if (typeof f?.labelText === 'string') {
-    const trimmed = f.labelText.trim();
-    if (trimmed) result.labelText = trimmed;
-  }
-  return result;
-}
-
-function normalizeProfile(prof) {
-  if (!prof || typeof prof !== 'object') return { fields: [] };
-  return {
-    fields: Array.isArray(prof.fields) ? prof.fields.map(normalizeField) : [],
-  };
-}
-
-function normalizePage(p) {
-  const name = typeof p?.name === 'string' ? p.name : '未命名';
-  const urlPattern = p?.urlPattern ?? '';
-  let profiles;
-  if (p?.profiles && typeof p.profiles === 'object' && Object.keys(p.profiles).length > 0) {
-    profiles = {};
-    for (const [k, v] of Object.entries(p.profiles)) {
-      profiles[k] = normalizeProfile(v);
-    }
-  } else {
-    // 旧写法：仅 fields → 归一为单 profile 'default'
-    profiles = {
-      default: {
-        fields: Array.isArray(p?.fields) ? p.fields.map(normalizeField) : [],
-      },
-    };
-  }
-  // 保证至少有一个 profile
-  if (Object.keys(profiles).length === 0) {
-    profiles = { default: { fields: [] } };
-  }
-  return { name, urlPattern, profiles };
+function pageIdKey(pageConfig) {
+  return typeof pageConfig?.id === 'string' && pageConfig.id ? pageConfig.id : null;
 }
 
 /**
@@ -180,7 +107,26 @@ export function getActiveProfile(pageConfig) {
   if (keys.length === 0) return null;
 
   const map = readProfileMap();
-  const stored = map[pageConfig.name];
+  const idKey = pageIdKey(pageConfig);
+  const nameKey = pageConfig.name;
+  let stored = idKey && Object.prototype.hasOwnProperty.call(map, idKey)
+    ? map[idKey]
+    : undefined;
+
+  // 兼容旧版按页面 name 存的激活态：首次读到且有效时迁移到稳定 page id
+  if (
+    stored === undefined &&
+    nameKey &&
+    Object.prototype.hasOwnProperty.call(map, nameKey)
+  ) {
+    stored = map[nameKey];
+    if (idKey && stored && pageConfig.profiles[stored]) {
+      map[idKey] = stored;
+      delete map[nameKey];
+      writeProfileMap(map);
+    }
+  }
+
   if (stored && pageConfig.profiles[stored]) return stored;
 
   if (pageConfig.profiles.default) return 'default';
@@ -197,7 +143,13 @@ export function setActiveProfile(pageConfig, profileName) {
   if (!pageConfig || !pageConfig.profiles) return false;
   if (!pageConfig.profiles[profileName]) return false;
   const map = readProfileMap();
-  map[pageConfig.name] = profileName;
+  const idKey = pageIdKey(pageConfig);
+  const key = idKey || pageConfig.name;
+  map[key] = profileName;
+  // 写入新 id key 时清理同页面的旧 name key
+  if (idKey && pageConfig.name && idKey !== pageConfig.name) {
+    delete map[pageConfig.name];
+  }
   writeProfileMap(map);
   return true;
 }
@@ -216,7 +168,7 @@ export function listProfiles(pageConfig) {
  * 导出为 JSON 字符串
  */
 export function exportConfigJson(config) {
-  return JSON.stringify(config, null, 2);
+  return JSON.stringify(config, configJsonReplacer, 2);
 }
 
 /**

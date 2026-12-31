@@ -11,7 +11,10 @@ import {
   cycleProfile,
 } from './core.js';
 import { resolveConfig } from './config.js';
+import { STORAGE_KEY, PROFILE_STORAGE_KEY } from './config-storage.js';
 import { openConfigUI, mountFloatingButton } from './config-ui.js';
+
+let locationWatcherInstalled = false;
 
 // 仅在浏览器中执行
 if (typeof window !== 'undefined') {
@@ -29,14 +32,42 @@ if (typeof window !== 'undefined') {
     start();
   }
 
+  setupLocationWatcher();
+
   // 监听 UI 发出的事件
   window.addEventListener('autofill:open-config', () => openConfigUI());
-  window.addEventListener('autofill:execute-fill', (e) => executeFill(e?.detail?.profile));
+  window.addEventListener('autofill:execute-fill', async (e) => {
+    // 配置页“测试填充”带 config 进来：只在本次填充期间临时覆盖，结束立即恢复，
+    // 避免永久污染 window.__AUTOFILL_CONFIG__（其优先级高于已保存配置）
+    const detail = e?.detail || {};
+    const hasTempConfig = detail.config && typeof detail.config === 'object';
+    const hadPrev = Object.prototype.hasOwnProperty.call(window, '__AUTOFILL_CONFIG__');
+    const prev = window.__AUTOFILL_CONFIG__;
+    if (hasTempConfig) window.__AUTOFILL_CONFIG__ = detail.config;
+    try {
+      await executeFill(detail.profile);
+    } finally {
+      if (hasTempConfig) {
+        if (hadPrev) window.__AUTOFILL_CONFIG__ = prev;
+        else delete window.__AUTOFILL_CONFIG__;
+      }
+    }
+  });
   window.addEventListener('autofill:config-updated', () => {
-    // 配置已更新，重新注册快捷键
+    // 配置已更新：重新注册快捷键 + 重建自动填充观察器（开关/字段可能变化）
     setupShortcut();
     setupProfileSwitchShortcut();
     setupConfigShortcut();
+    autoFillIfEnabled();
+    mountFloatingButton();
+  });
+  window.addEventListener('storage', (e) => {
+    if (e.key !== STORAGE_KEY && e.key !== PROFILE_STORAGE_KEY) return;
+    setupShortcut();
+    setupProfileSwitchShortcut();
+    setupConfigShortcut();
+    autoFillIfEnabled();
+    mountFloatingButton();
   });
   window.addEventListener('autofill:profile-changed', (e) => {
     showProfileToast(e?.detail?.profile);
@@ -49,6 +80,28 @@ if (typeof window !== 'undefined') {
     openConfig: openConfigUI,
     getConfig: resolveConfig,
   };
+}
+
+function setupLocationWatcher() {
+  if (typeof window === 'undefined' || locationWatcherInstalled) return;
+  locationWatcherInstalled = true;
+
+  const onLocationChange = () => {
+    // SPA 路由切换后重新评估 autoFill（匹配新页面配置 / 停止旧观察器）
+    autoFillIfEnabled();
+  };
+  window.addEventListener('popstate', onLocationChange);
+  window.addEventListener('hashchange', onLocationChange);
+  // 常见 SPA 用 history.pushState / replaceState 改地址，浏览器不派发事件，这里包一层
+  for (const method of ['pushState', 'replaceState']) {
+    const original = window.history && window.history[method];
+    if (typeof original !== 'function') continue;
+    window.history[method] = function patchedHistoryMethod(...args) {
+      const result = original.apply(this, args);
+      onLocationChange();
+      return result;
+    };
+  }
 }
 
 let profileToastTimer = null;

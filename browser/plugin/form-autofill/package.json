@@ -1,6 +1,6 @@
 {
   "name": "form-autofill",
-  "version": "3.0.0",
+  "version": "3.2.0",
   "description": "通用表单自动填充油猴脚本，支持原生表单和 Element UI / Element Plus 组件",
   "private": true,
   "type": "module",

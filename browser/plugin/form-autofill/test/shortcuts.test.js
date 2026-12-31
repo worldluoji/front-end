@@ -5,6 +5,8 @@ import {
   formatShortcutLabel,
   validateShortcut,
   normalizeShortcut,
+  shortcutSignature,
+  findShortcutConflicts,
 } from '../src/shortcuts.js';
 import { DEFAULT_CONFIG, LEGACY_DEFAULT_SHORTCUTS } from '../src/config.js';
 import { normalizeConfig } from '../src/config-storage.js';
@@ -97,5 +99,25 @@ describe('shortcuts', () => {
     );
     expect(formatShortcutLabel({ key: '', ctrl: false, alt: false, shift: false, meta: false }))
       .toBe('（未设置）');
+  });
+
+  it('检测动作间重复快捷键绑定', () => {
+    const dup = {
+      SHORTCUT: { key: 'K', code: 'KeyK', ctrl: false, alt: true, shift: true, meta: false },
+      SHORTCUT_PROFILE_SWITCH: { key: 'P', code: 'KeyP', ctrl: false, alt: true, shift: true, meta: false },
+      SHORTCUT_OPEN_CONFIG: { key: 'K', code: 'KeyK', ctrl: false, alt: true, shift: true, meta: false },
+    };
+    expect(shortcutSignature(dup.SHORTCUT)).toBe(shortcutSignature(dup.SHORTCUT_OPEN_CONFIG));
+    const conflicts = findShortcutConflicts(dup);
+    expect(conflicts.SHORTCUT).toEqual(['SHORTCUT_OPEN_CONFIG']);
+    expect(conflicts.SHORTCUT_OPEN_CONFIG).toEqual(['SHORTCUT']);
+    expect(conflicts.SHORTCUT_PROFILE_SWITCH).toBeUndefined();
+
+    const none = findShortcutConflicts({
+      SHORTCUT: { ...DEFAULT_CONFIG.SHORTCUT },
+      SHORTCUT_PROFILE_SWITCH: { ...DEFAULT_CONFIG.SHORTCUT_PROFILE_SWITCH },
+      SHORTCUT_OPEN_CONFIG: { ...DEFAULT_CONFIG.SHORTCUT_OPEN_CONFIG },
+    });
+    expect(none).toEqual({});
   });
 });

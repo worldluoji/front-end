@@ -275,6 +275,22 @@ describe('elementPlusFiller.fill - el-select', () => {
     expect(items[2].style.display).toBe(''); // Vue
   });
 
+  it('可过滤 select：点选项只派 click，不派 mousedown', async () => {
+    const { select, input, items } = buildMockElSelectFilterable({
+      options: [
+        { value: 'js', label: 'JavaScript' },
+        { value: 'vue', label: 'Vue' },
+      ],
+    });
+    document.body.appendChild(select);
+    let mousedownCount = 0;
+    items.forEach((li) => li.addEventListener('mousedown', () => { mousedownCount += 1; }));
+
+    const ok = await elementPlusFiller.fill(input, 'Vue', { type: 'select' });
+    expect(ok).toBe(true);
+    expect(mousedownCount).toBe(0);
+  });
+
   it('可过滤 select：filter 后无匹配时返回 false', async () => {
     const { select, input } = buildMockElSelectFilterable({
       options: [
@@ -1143,6 +1159,16 @@ describe('fillElCascader - 清理残留', () => {
     expect(ok).toBe(true);
     expect(bMock.input.value).toBe('B');
   });
+
+  it('data-value 不匹配时按节点文本 label 匹配', async () => {
+    const mock = buildMockElCascader({
+      levels: [[{ value: 'zj', label: '浙江' }, { value: 'js', label: '江苏' }]],
+    });
+    document.body.appendChild(mock.container);
+    const ok = await elementPlusFiller.fill(mock.input, '浙江', { type: 'cascader' });
+    expect(ok).toBe(true);
+    expect(mock.input.value).toBe('浙江');
+  });
 });
 
 describe('elementPlusFiller.fill - el-select (Element Plus 2.6+ 新结构)', () => {
@@ -1264,7 +1290,7 @@ describe('elementPlusFiller.fill - el-checkbox (单个，不在 group 内)', () 
     const ok = await elementPlusFiller.fill(wrap, true, { type: 'checkbox' });
     expect(ok).toBe(true);
     expect(input.checked).toBe(true);
-    expect(handler).toHaveBeenCalled();
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   it('selector 指向 input.el-checkbox__original 时也工作', async () => {
@@ -1361,6 +1387,57 @@ describe('elementPlusFiller.fill - el-checkbox-group（合并到 type=checkbox�
     });
     expect(ok).toBe(true);
     expect(group.querySelectorAll('input[type=checkbox]:checked').length).toBe(2);
+  });
+
+  it('已勾选但不在目标值里的项会被取消勾选（声明式结果）', async () => {
+    const group = document.createElement('div');
+    group.className = 'el-checkbox-group';
+    ['苹果', '香蕉', '橘子'].forEach((label) => {
+      const wrap = document.createElement('label');
+      wrap.className = 'el-checkbox';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = label;
+      const span = document.createElement('span');
+      span.className = 'el-checkbox__label';
+      span.textContent = label;
+      wrap.appendChild(cb);
+      wrap.appendChild(span);
+      group.appendChild(wrap);
+    });
+    document.body.appendChild(group);
+    group.querySelector('input[value="香蕉"]').checked = true;
+
+    const ok = await elementPlusFiller.fill(group, ['苹果', '橘子'], {
+      type: 'checkbox',
+    });
+    expect(ok).toBe(true);
+    expect(group.querySelector('input[value="苹果"]').checked).toBe(true);
+    expect(group.querySelector('input[value="香蕉"]').checked).toBe(false);
+    expect(group.querySelector('input[value="橘子"]').checked).toBe(true);
+  });
+
+  it('disabled 的选项不会被强行勾选/取消', async () => {
+    const group = document.createElement('div');
+    group.className = 'el-checkbox-group';
+    ['苹果', '香蕉'].forEach((label, idx) => {
+      const wrap = document.createElement('label');
+      wrap.className = 'el-checkbox';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = label;
+      if (idx === 1) {
+        cb.disabled = true;
+        cb.checked = true;
+      }
+      wrap.appendChild(cb);
+      group.appendChild(wrap);
+    });
+    document.body.appendChild(group);
+
+    await elementPlusFiller.fill(group, ['苹果'], { type: 'checkbox' });
+    expect(group.querySelector('input[value="苹果"]').checked).toBe(true);
+    expect(group.querySelector('input[value="香蕉"]').checked).toBe(true); // disabled 保持原状
   });
 
   it('value 全不匹配时打印候选（调试模式）', async () => {
@@ -1665,6 +1742,24 @@ describe('elementPlusFiller.fill - el-radio (单个，不在 group 内)', () => 
     const ok = await elementPlusFiller.fill(wrap, '2', { type: 'radio' });
     expect(ok).toBe(false);
     expect(input.checked).toBe(false);
+  });
+
+  it('value=true 直接选中该 radio（与文档/native 行为一致）', async () => {
+    const { wrap, input } = buildMockElRadio('Option 1', '1');
+    document.body.appendChild(wrap);
+
+    const ok = await elementPlusFiller.fill(wrap, true, { type: 'radio' });
+    expect(ok).toBe(true);
+    expect(input.checked).toBe(true);
+  });
+
+  it('支持按 label 文本匹配', async () => {
+    const { wrap, input } = buildMockElRadio('Option 1', '1');
+    document.body.appendChild(wrap);
+
+    const ok = await elementPlusFiller.fill(wrap, 'Option 1', { type: 'radio' });
+    expect(ok).toBe(true);
+    expect(input.checked).toBe(true);
   });
 
   it('已勾选时直接返回 true，不重复触发', async () => {

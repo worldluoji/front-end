@@ -2,9 +2,10 @@
 // @name         通用表单自动填充（多页面+快捷键版 · Element UI / Plus）
 // @namespace    http://tampermonkey.net/
 // @version      3.2.0
-// @description  支持多页面配置 + Element UI / Element Plus 组件 + 原生表单，含可视化配置页（右下角浮动按钮 / Ctrl+Alt+C）
+// @description  支持多页面配置 + Element UI / Element Plus 组件 + 原生表单，含可视化配置页（右下角浮动按钮 / Alt+Shift+K）
 // @author       You
 // @match        *://*/*
+// @noframes
 // @grant        none
 // @run-at       document-end
 // ==/UserScript==

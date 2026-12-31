@@ -43,13 +43,14 @@ npm run build
 
 **全局设置 Tab**
 - 页面加载自动填充开关
-- 快捷键：点击输入框后直接按下新组合键即可录制（支持清空/禁用），分别对应填充触发键、profile 切换键和打开配置页快捷键；会对 Win/Meta、常见浏览器保留键给出冲突提示
+- 页面右下角浮动按钮显示开关（关闭后仍可用快捷键打开配置页）
+- 快捷键：点击输入框后直接按下新组合键即可录制（支持清空/禁用），分别对应填充触发键、profile 切换键和打开配置页快捷键；会对 Win/Meta、常见浏览器保留键、以及三个动作之间互相重复的组合给出冲突提示
 
 **页面配置 Tab**
 - 左侧：页面列表（含 name / urlPattern 预览），可增删
 - 右侧：当前页面的 name / urlPattern / profile tabs / 字段表格
-  - **profile tabs**：每个页面可保存多套数据（`default` + 自定义名）。当前编辑的 profile 高亮；运行时激活的 profile 标记为「激活」（与持久化的 localStorage 同步）。至少保留一个 profile
-  - 每行字段：type 下拉（14 种）/ selector / **并行组** / value / 删除按钮
+  - **profile tabs**：每个页面可保存多套数据（`default` + 自定义名）。支持新建/重命名/删除；当前编辑的 profile 高亮；运行时激活的 profile 标记为「激活」（与持久化的 localStorage 同步）。至少保留一个 profile
+  - 每行字段：type 下拉（12 种）/ selector / **并行组** / value / 删除/上移/下移按钮
   - **selector 输入框可点击展开**为编辑弹窗（支持多行 / 等宽字体 / Cmd+Enter 保存）
   - value 输入框按 type 自动切换（checkbox 切换、数字 input、JSON 数组等）
   - 切换 type 自动重置 value 为该类型默认值
@@ -58,7 +59,7 @@ npm run build
 - 导入 JSON / 导出 JSON / 恢复默认 / 测试填充 / 取消 / 保存
 
 配置保存到 `localStorage.form_autofill_config_v3`，下次打开页面直接生效，无需重新打包。
-当前激活的 profile 单独存到 `localStorage.form_autofill_active_profiles`，按页面 name 隔离。
+当前激活的 profile 单独存到 `localStorage.form_autofill_active_profiles`，按页面稳定 `id` 隔离（旧版按页面 name 存的记录会在首次读取时自动迁移；页面改名不再丢失激活态，同名页面之间也不会串）。
 
 > 测试填充按钮会用当前 UI 内的配置（不保存也生效），并按当前选中的 profile 填充，方便边改边试。
 
@@ -133,16 +134,16 @@ window.__AUTOFILL_CONFIG__  >  localStorage(form_autofill_config_v3)  >  DEFAULT
 旧写法 `fields: [...]`（顶层）仍兼容，归一化为 `profiles.default.fields`。
 
 `urlPattern`：
-- **字符串**：`window.location.href.includes(pattern)`
-- **正则**：用 `pattern.test(currentUrl)` 测试
-- ⚠️ 正则不会被 JSON 序列化，导出 / 保存到 localStorage 会丢失。配置页会自动转回字符串
+- **字符串**：`window.location.href.includes(pattern)`；空字符串不匹配任何页面（避免误匹配全站）
+- **正则**：用 `pattern.test(currentUrl)` 测试；配置页里可直接写 `/pattern/flags` 字符串，导出 / 保存到 localStorage 时会序列化为 `/pattern/flags`，重新导入/读取时还原为 `RegExp`
+- 兼容旧写法：字符串形式的 `/regex/`（含正则元字符或 flags）同样按正则匹配
 
 ## Profile（多套值）
 
 一个 page config 下可保存多套 `fields`，称为 profile。运行时只有一个「激活 profile」参与填充。
 
 - 命名：profile key 即名称（如 `default` / `demo` / `profile2`）
-- 激活态：按 page name 持久化到 `localStorage.form_autofill_active_profiles`，跨刷新保留
+- 激活态：按 page id 持久化到 `localStorage.form_autofill_active_profiles`，跨刷新保留；旧版按 page name 的记录自动兼容迁移
 - 切换：`SHORTCUT_PROFILE_SWITCH`（默认 `Alt+Shift+P`，配置页可改）循环到下一个；切换后立即清掉该 profile 字段的填充标记，下一次填充即可生效
 - UI：page 详情顶部 tabs 显示所有 profile，当前活跃的标徽章；至少保留一个 profile
 
@@ -314,10 +315,16 @@ npm run build        # 重新打包 form-auto-fill.user.js
 src/
   matchers.js              URL 匹配（字符串 / 正则）
   dom-utils.js             原生 setter + wait / observeUntil
-  config.js                DEFAULT_CONFIG + resolveConfig()（三级合并）
-  config-storage.js        localStorage 读写 + import/export + normalize
-  config-types.js          14 种字段 type + 默认值
-  config-ui.js             可视化配置页（Shadow DOM 隔离）
+  config.js                DEFAULT_CONFIG + normalizeConfig + resolveConfig()（三级合并 / page id 派生）
+  config-storage.js        localStorage 读写 + import/export + active profile（兼容旧 name key 迁移）
+  config-types.js          12 种字段 type + 默认值
+  config-ui.js             配置页状态 / 事件绑定 / 导入导出（Shadow DOM 隔离）
+  floating-button.js       配置页浮动按钮（可拖动 / 位置持久化 / 视口裁剪）
+  ui/
+    styles.js              配置页 / 选择器弹窗样式
+    helpers.js             escape / getPath / setPath / looksLikeHtml 等工具
+    render.js              全局设置 / 页面配置 / 字段表格纯 HTML 渲染
+    selector-editor.js     选择器编辑弹窗（拾取元素 / 候选 / label 兜底）
   fillers/
     native.js              原生表单填充
     element-plus.js        Element UI / Plus 组件填充
@@ -328,7 +335,7 @@ src/
   element-picker.js        页面元素拾取悬浮层
   core.js                  tryFill / executeFill / autoFillIfEnabled / setupShortcut / cycleProfile / setupProfileSwitchShortcut
   index.js                 入口：装配、浮动按钮、油猴菜单命令、window.__AUTOFILL__
-test/                      Vitest 单测（168 个）
+test/                      Vitest 单测（283 个）
 build.js                   esbuild 打包脚本
 form-auto-fill.user.js     打包产物（直接给油猴用）
 user-script-header.txt     油猴 metadata header
@@ -339,7 +346,8 @@ user-script-header.txt     油猴 metadata header
 - 默认位置：视口右下角，距边 24px
 - 大小：40×40 圆形（仅 ⚙ 图标，不挡内容）
 - 可拖动：pointer 事件（鼠标 / 触屏统一），超过 3px 视为拖动，避免和点击冲突；位置持久化到 `localStorage.form_autofill_fab_position`
-- 视口边界裁剪，不会拖出屏幕外
+- 视口边界裁剪，窗口缩放后也会自动夹回视口内
+- 可在「全局设置」中关闭显示（`SHOW_FLOATING_BUTTON: false`）
 
 ## 原理（为什么会触发 Vue/React 更新）
 
@@ -351,8 +359,8 @@ el-select / el-cascader 因为下拉是异步渲染的面板，没法直接改�
 
 - 不支持 IE
 - el-cascader / el-select 的异步面板依赖渲染时序，偶尔失败时再按一次快捷键即可
-- 正则 urlPattern 无法被 JSON 序列化（配置页会自动转回字符串，需用源码方式保留）
-- 快捷键若与系统/浏览器冲突，可在配置页「全局设置」直接重新录制
+- 正则 urlPattern 在配置页/导出中以 `/pattern/flags` 字符串保存，重新读取时还原；源码注入方式可直接保留 RegExp
+- 快捷键若与系统/浏览器冲突，可在配置页「全局设置」直接重新录制；三个动作之间重复绑定会给出警告
 - 不支持 Ant Design / Naive UI / TDesign 等其他 UI 库（要扩展时，参考 `src/fillers/element-plus.js` 加一个新 filler 即可，core.js 无需改动）
 - 元素拾取只支持主文档普通 DOM；跨域 iframe / Shadow DOM 内部元素无法拾取
 - 运行时动态结构页面仍可能让结构路径失效，此时可改用 `labelText` 兜底
@@ -371,7 +379,7 @@ el-select / el-cascader 因为下拉是异步渲染的面板，没法直接改�
 
 - 确认当前 URL 匹配了 page config（控制台应输出 `匹配到页面配置：xxx（profile: yyy）`）
 - 仅 1 个 profile 时按切换快捷键会提示「无需切换」
-- 配置保存的 active profile 隔离在 localStorage（按 page name），可清掉 `form_autofill_active_profiles` 复位
+- 配置保存的 active profile 隔离在 localStorage（按 page id，旧 name key 自动迁移），可清掉 `form_autofill_active_profiles` 复位
 
 **selector 输入框写不下？**
 

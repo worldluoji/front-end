@@ -4,8 +4,64 @@
  * 2. selector 找不到时，用可选的 labelText 按表单 label 文本兜底定位
  */
 
-import { querySelectorSafe } from './dom-utils.js';
+import { querySelectorAllSafe } from './dom-utils.js';
 import { normalizeLabelText } from './selector-generator.js';
+
+function computedProp(el, prop) {
+  try {
+    return window.getComputedStyle(el)[prop];
+  } catch {
+    return '';
+  }
+}
+
+function isElementHidden(el) {
+  if (!el || el.nodeType !== 1) return true;
+  let cur = el;
+  while (cur && cur.nodeType === 1) {
+    if (cur.hidden) return true;
+    if (cur.getAttribute?.('aria-hidden') === 'true') return true;
+    if (cur.style && (cur.style.display === 'none' || cur.style.visibility === 'hidden')) {
+      return true;
+    }
+    if (cur.tagName === 'INPUT' && String(cur.type).toLowerCase() === 'hidden') {
+      return true;
+    }
+    if (cur !== document.body && cur !== document.documentElement) {
+      if (computedProp(cur, 'display') === 'none') return true;
+      if (computedProp(cur, 'visibility') === 'hidden') return true;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+function isElementDisabled(el) {
+  if (!el) return false;
+  if (el.disabled) return true;
+  if (el.getAttribute?.('aria-disabled') === 'true') return true;
+  try {
+    return !!(el.matches && el.matches(':disabled'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 多个匹配时优先可见、未禁用的元素，避免响应式页面命中隐藏的桌面/移动副本
+ */
+function pickBestElement(list) {
+  if (!list || list.length === 0) return null;
+  if (list.length === 1) return list[0];
+  const visible = list.filter((el) => !isElementHidden(el));
+  const pool = visible.length > 0 ? visible : list;
+  return pool.find((el) => !isElementDisabled(el)) || pool[0];
+}
+
+function queryBest(root, selector) {
+  const list = querySelectorAllSafe(root, selector);
+  return pickBestElement(list);
+}
 
 function findControlInContainer(container, type) {
   if (!container) return null;
@@ -27,18 +83,17 @@ function findControlInContainer(container, type) {
   for (const selector of selectors) {
     const found = container.matches?.(selector)
       ? container
-      : container.querySelector(selector);
+      : queryBest(container, selector);
     if (found) return found;
   }
 
   // 通用兜底：按常见 Element 组件容器 → 原生控件顺序查找
   const generic =
-    container.querySelector(
+    queryBest(
+      container,
       '.el-select, .el-select-v2, .el-tree-select, .el-cascader, .el-input-number, .el-date-editor, .el-switch, .el-slider, .el-checkbox-group, .el-checkbox, .el-radio-group, .el-radio'
     ) ||
-    container.querySelector(
-      'input:not([type="hidden"]), textarea, select'
-    );
+    queryBest(container, 'input:not([type="hidden"]), textarea, select');
   return generic || null;
 }
 
@@ -103,12 +158,14 @@ export function findElementByLabel(labelText, item = {}, root = document) {
   const target = normalizeLabelText(labelText);
   if (!target || !root) return null;
 
-  const labels = Array.from(
-    root.querySelectorAll('label, .el-form-item__label')
-  );
-  const matches = labels.filter(
-    (label) => normalizeLabelText(label.textContent) === target
-  );
+  const labels = querySelectorAllSafe(root, 'label, .el-form-item__label');
+  const matches = labels
+    .filter((label) => normalizeLabelText(label.textContent) === target)
+    .sort((a, b) => Number(isElementHidden(a)) - Number(isElementHidden(b)));
+  for (const label of matches) {
+    const control = resolveLabelControl(label, item.type || 'input', root);
+    if (control && !isElementHidden(control)) return control;
+  }
   for (const label of matches) {
     const control = resolveLabelControl(label, item.type || 'input', root);
     if (control) return control;
@@ -124,7 +181,7 @@ export function findElementByLabel(labelText, item = {}, root = document) {
  */
 export function resolveFieldElement(item, root = document) {
   if (!item) return null;
-  const direct = querySelectorSafe(root, item.selector);
+  const direct = queryBest(root, item.selector);
   if (direct) return direct;
   if (item.labelText) {
     return findElementByLabel(item.labelText, item, root);

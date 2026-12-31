@@ -13,6 +13,7 @@ import {
   waitFor,
   observeUntil,
   fillInput,
+  clickAndEnsureChange,
 } from '../dom-utils.js';
 
 const SELECTOR = {
@@ -86,11 +87,25 @@ function findElSelectContainer(el) {
  * 已关闭面板误判为可见（多 select 页面会拿错面板）。
  */
 function isDropdownVisible(d) {
+  if (!d) return false;
+  if (d.hidden) return false;
   if (d.style.display === 'none') return false;
   if (d.classList.contains('is-hidden')) return false;
+  if (d.getAttribute('aria-hidden') === 'true') return false;
   const popper = d.closest('.el-popper');
-  if (popper && popper.style.display === 'none') return false;
+  if (
+    popper
+    && (popper.hidden
+      || popper.style.display === 'none'
+      || popper.classList.contains('is-hidden'))
+  ) {
+    return false;
+  }
   return true;
+}
+
+function normalizeOptionText(s) {
+  return (s || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function getVisibleDropdown() {
@@ -124,11 +139,10 @@ function findOption(dropdown, value) {
     if (dv != null && dv === strValue) return opt;
   }
   // 2) 按 label（slot 文本）匹配 —— 折叠空白与 &nbsp;，对嵌套 span/i 图标宽容
-  const normalize = (s) => (s || '').replace(/\s+/g, ' ').replace(/ /g, ' ').trim();
-  const target = normalize(strValue);
+  const target = normalizeOptionText(strValue);
   for (const opt of items) {
     if (opt.getAttribute('disabled') !== null) continue;
-    if (normalize(opt.textContent) === target) return opt;
+    if (normalizeOptionText(opt.textContent) === target) return opt;
   }
   // 3) #N 按序号取面板中第 N 个"可见"选项（1 起）—— data-value/label 都不匹配
   //    时才走这里，所以选项文本恰好是 "#2" 时仍按 label 匹配。v-show 过滤掉的
@@ -352,9 +366,8 @@ async function fillElSelectFilterable(container, input, value, strValue) {
     return false;
   }
 
-  option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-  option.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-  option.click();
+  // 与非过滤 select 一致：只派 click，不派 mousedown（避免触发 clickoutside / 重置 EP 内部状态）
+  option.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
   await wait(30);
   input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -381,7 +394,16 @@ function fillElInputNumber(el, value) {
 // ===================== el-cascader =====================
 
 function getCascaderPanel(container) {
-  return container.querySelector(SELECTOR.elCascaderPanel);
+  const panel = container.querySelector(SELECTOR.elCascaderPanel);
+  return isDropdownVisible(panel) ? panel : null;
+}
+
+function hasVisibleCascaderPanel() {
+  const panels = document.querySelectorAll(SELECTOR.elCascaderPanel);
+  for (const p of panels) {
+    if (isDropdownVisible(p)) return true;
+  }
+  return false;
 }
 
 function getCascaderMenus(container) {
@@ -404,7 +426,7 @@ async function fillElCascader(el, value) {
 
   // 清理：上一个失败 / 并行组里别的 cascader 留下的面板
   if (closeOpenCascaderPanels()) {
-    await wait(10);
+    await waitFor(() => !hasVisibleCascaderPanel(), 300, 20);
   }
 
   // 打开面板
@@ -432,12 +454,24 @@ async function fillElCascader(el, value) {
     }
     const nodes = menu.querySelectorAll(SELECTOR.elCascaderNode);
     let matched = null;
+    // 1) 按 data-value 精确匹配
     for (const node of nodes) {
       if (node.classList.contains('is-disabled')) continue;
       const dv = node.getAttribute('data-value');
       if (dv != null && dv === target) {
         matched = node;
         break;
+      }
+    }
+    // 2) 按节点文本（label）匹配
+    if (!matched) {
+      const targetText = normalizeOptionText(target);
+      for (const node of nodes) {
+        if (node.classList.contains('is-disabled')) continue;
+        if (normalizeOptionText(node.textContent) === targetText) {
+          matched = node;
+          break;
+        }
       }
     }
     if (!matched) {
@@ -469,10 +503,11 @@ function fillElDatePicker(el, value) {
     if (Array.isArray(value) && value.length >= 2) {
       const ok1 = fillInput(rangeInputs[0], value[0]);
       const ok2 = fillInput(rangeInputs[1], value[1]);
-      return ok1 || ok2;
+      return ok1 && ok2;
     }
-    // 单值：默认填开始日期
-    return fillInput(rangeInputs[0], value);
+    // 单值 / 单元素数组：默认填开始日期
+    const first = Array.isArray(value) ? value[0] : value;
+    return fillInput(rangeInputs[0], first ?? '');
   }
 
   // 单日期 / 单时间：原逻辑
@@ -495,17 +530,9 @@ async function fillElCheckbox(el, value) {
   const desired = !!value;
   if (input.checked === desired) return true;
 
-  // 用 click() 模拟用户操作：浏览器会切换 checked + 触发原生 change/input 事件，
-  // Vue / Element Plus 的 @change 监听器能收到。这是 Element Plus 期望的交互路径。
-  input.click();
-
-  // 兜底：
-  // - real browser：click 切 checked + 派 change，幂等
-  // - happy-dom：click 切 checked 但不一定派 change，需手动补
-  if (input.checked !== desired) {
-    input.checked = desired;
-  }
-  input.dispatchEvent(new Event('change', { bubbles: true }));
+  // 用 click() 模拟用户操作：浏览器会切换 checked + 触发原生 change/input 事件。
+  // clickAndEnsureChange 只在 click 没有派发 change 时兜底补发，避免真实页面重复触发。
+  clickAndEnsureChange(input, desired);
   return input.checked === desired;
 }
 
@@ -532,13 +559,16 @@ function logGroupCandidates(kind, container, inputs, labelSelector, configured) 
 async function fillElCheckboxGroup(el, value) {
   const container = el.closest(SELECTOR.elCheckboxGroup);
   if (!container) return false;
-  const values = Array.isArray(value) ? value.map(String) : [String(value)];
+  const values = (Array.isArray(value) ? value : [value]).map((v) =>
+    v == null ? '' : String(v)
+  );
 
   const inputs = Array.from(
     container.querySelectorAll(SELECTOR.elCheckboxInput)
   );
   let any = false;
   for (const input of inputs) {
+    if (input.disabled) continue;
     const wrapper = input.closest(SELECTOR.elCheckbox);
     const labelEl = wrapper
       ? wrapper.querySelector('.el-checkbox__label')
@@ -547,14 +577,10 @@ async function fillElCheckboxGroup(el, value) {
     const nativeValue = input.value;
     const matched =
       values.includes(nativeValue) || values.includes(labelText);
-    if (matched && !input.checked) {
-      // 同单 el-checkbox：让浏览器原生 click 触发完整事件链
-      input.click();
-      if (!input.checked) input.checked = true;
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      any = true;
-    } else if (matched) {
-      any = true;
+    if (matched) any = true;
+    // 声明式结果：匹配的勾选，不匹配的取消勾选（保证幂等）
+    if (input.checked !== matched) {
+      clickAndEnsureChange(input, matched);
     }
   }
   if (!any) {
@@ -573,18 +599,26 @@ async function fillElRadio(el, value) {
       : el.querySelector(SELECTOR.elRadioInput);
   if (!input) return false;
 
-  const strValue = value == null ? '' : String(value);
-  // 按 input.value 匹配，不匹配不操作
-  if (input.value !== strValue) return false;
+  const strValue = value === true ? '' : String(value ?? '');
+  const wrapper = el.closest(SELECTOR.elRadio);
+  const labelText = wrapper
+    ? (wrapper.querySelector('.el-radio__label')?.textContent || '').trim()
+    : '';
+  // value=true 直接选中；否则按 input.value 或 label 文本匹配
+  if (
+    value !== true
+    && input.value !== strValue
+    && labelText !== normalizeOptionText(strValue)
+  ) {
+    return false;
+  }
 
   if (input.checked) return true;
 
   // 与 fillElRadioGroup 一致：focus + click + 兜底 change，等一个 microtask
   // 让 Element Plus handleChange 的 nextTick emit 跑完
   input.focus();
-  input.click();
-  if (!input.checked) input.checked = true;
-  input.dispatchEvent(new Event('change', { bubbles: true }));
+  clickAndEnsureChange(input, true);
   await wait(0);
   return input.checked;
 }
@@ -621,9 +655,7 @@ async function fillElRadioGroup(el, value) {
         //   3) 兜底：hidden input（opacity:0）上某些环境 click 不触发 change
         //   4) 等下一个 microtask，让 Element Plus handleChange 的 nextTick 跑完
         input.focus();
-        input.click();
-        if (!input.checked) input.checked = true;
-        input.dispatchEvent(new Event('change', { bubbles: true }));
+        clickAndEnsureChange(input, true);
         await wait(0);
       }
       return true;
@@ -644,17 +676,8 @@ async function fillElSwitch(el, value) {
   const desired = !!value;
   if (input.checked === desired) return true;
 
-  // 用 click() 模拟用户操作：浏览器会切换 checked + 触发原生 change/input 事件，
-  // Element Plus 的 @change 监听器能收到。这与 el-checkbox 的修复一致。
-  input.click();
-
-  // 兜底：
-  // - real browser：click 切 checked + 派 change，幂等
-  // - happy-dom：click 切 checked 但不一定派 change，需手动补
-  if (input.checked !== desired) {
-    input.checked = desired;
-  }
-  input.dispatchEvent(new Event('change', { bubbles: true }));
+  // 同 el-checkbox：click 触发完整事件链，未派发 change 时才兜底补一次
+  clickAndEnsureChange(input, desired);
   return input.checked === desired;
 }
 
@@ -695,22 +718,22 @@ export const elementPlusFiller = {
     if (type === 'date' || type === 'datetime' || type === 'time')
       return inElDatePicker;
     if (type === 'checkbox') {
-      // checkbox 接管：单个 .el-checkbox / .el-checkbox-group / 原生 checkbox / <label>。
+      // checkbox 接管：单个 .el-checkbox / .el-checkbox-group / 原生 checkbox / 包裹 checkbox 的 label。
       // group vs 单元素由 fill 阶段按 closest(.el-checkbox-group) 自动分发。
       return (
         inElCheckbox ||
         inElCheckboxGroup ||
-        el.tagName === 'INPUT' ||
-        el.tagName === 'LABEL'
+        (el.tagName === 'INPUT' && el.type === 'checkbox') ||
+        (el.tagName === 'LABEL' && !!el.querySelector('input[type="checkbox"], .el-checkbox'))
       );
     }
     if (type === 'radio') {
-      // radio 接管：单个 .el-radio / .el-radio-group / 原生 radio / <label>。
+      // radio 接管：单个 .el-radio / .el-radio-group / 原生 radio / 包裹 radio 的 label。
       return (
         inElRadio ||
         inElRadioGroup ||
-        el.tagName === 'INPUT' ||
-        el.tagName === 'LABEL'
+        (el.tagName === 'INPUT' && el.type === 'radio') ||
+        (el.tagName === 'LABEL' && !!el.querySelector('input[type="radio"], .el-radio'))
       );
     }
     if (type === 'switch') return inElSwitch;

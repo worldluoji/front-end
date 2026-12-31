@@ -135,6 +135,44 @@ export function matchShortcut(e, shortcut) {
   return String(e.key || '').toUpperCase() === targetKey;
 }
 
+/**
+ * 快捷键的规范化签名（用于冲突检测）：修饰键 + code（无 code 时回退 key）
+ */
+export function shortcutSignature(shortcut) {
+  if (!shortcut || !shortcut.key) return '';
+  const code = getShortcutCode(shortcut) || String(shortcut.key).toUpperCase();
+  return [
+    shortcut.ctrl ? 1 : 0,
+    shortcut.alt ? 1 : 0,
+    shortcut.shift ? 1 : 0,
+    shortcut.meta ? 1 : 0,
+    code,
+  ].join('|');
+}
+
+/**
+ * 找出多个动作间重复绑定的组合键
+ * @param {Record<string, object>} shortcuts - { [path]: shortcut }
+ * @returns {Record<string, string[]>} path -> 与之冲突的其他 path 列表
+ */
+export function findShortcutConflicts(shortcuts) {
+  const groups = new Map();
+  for (const [path, shortcut] of Object.entries(shortcuts || {})) {
+    const sig = shortcutSignature(shortcut);
+    if (!sig) continue;
+    if (!groups.has(sig)) groups.set(sig, []);
+    groups.get(sig).push(path);
+  }
+  const conflicts = {};
+  for (const paths of groups.values()) {
+    if (paths.length < 2) continue;
+    for (const path of paths) {
+      conflicts[path] = paths.filter((p) => p !== path);
+    }
+  }
+  return conflicts;
+}
+
 export function formatShortcutLabel(shortcut, platform = detectPlatform()) {
   if (!shortcut || !shortcut.key) return '（未设置）';
   const parts = [];

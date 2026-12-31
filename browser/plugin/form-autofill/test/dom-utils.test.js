@@ -6,6 +6,7 @@ import {
   wait,
   waitFor,
   observeUntil,
+  clickAndEnsureChange,
 } from '../src/dom-utils.js';
 
 describe('setNativeValue', () => {
@@ -48,6 +49,45 @@ describe('fillInput', () => {
     expect(fillInput(input, 'abc')).toBe(true);
     expect(input.value).toBe('abc');
     expect(handler).toHaveBeenCalled();
+  });
+});
+
+describe('clickAndEnsureChange', () => {
+  it('click 已经派发 change 时不会再补发第二次', () => {
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    const handler = vi.fn();
+    cb.addEventListener('change', handler);
+    // 模拟真实浏览器的 click：切换状态并派发 change
+    cb.click = () => {
+      cb.checked = !cb.checked;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    clickAndEnsureChange(cb, true);
+    expect(cb.checked).toBe(true);
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('click 不派发 change 时兜底补发一次并修正 checked', () => {
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    const handler = vi.fn();
+    cb.addEventListener('change', handler);
+    cb.click = () => {};
+    clickAndEnsureChange(cb, true);
+    expect(cb.checked).toBe(true);
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('disabled 控件不会被强行改状态或补发 change', () => {
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.disabled = true;
+    const handler = vi.fn();
+    cb.addEventListener('change', handler);
+    clickAndEnsureChange(cb, true);
+    expect(cb.checked).toBe(false);
+    expect(handler).not.toHaveBeenCalled();
   });
 });
 

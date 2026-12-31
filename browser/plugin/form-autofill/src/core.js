@@ -62,24 +62,39 @@ function getActiveFields(page) {
  * @returns {Promise<boolean>}
  */
 export async function tryFill(item) {
-  const el = resolveFieldElement(item);
-  if (!el) return false;
-  if (isFilled(el)) return false;
+  let el = null;
+  try {
+    el = resolveFieldElement(item);
+    if (!el) return false;
+    if (isFilled(el)) return false;
 
-  for (const filler of fillers) {
-    if (!filler.match(el, item)) continue;
-    const ok = await filler.fill(el, item.value, item);
-    if (ok === true) {
-      markFilled(el);
-      // eslint-disable-next-line no-console
-      console.log(`[自动填充] ${item.selector} 填充完成 (${filler.name})`);
-      return true;
+    for (const filler of fillers) {
+      if (!filler.match(el, item)) continue;
+      let ok = false;
+      try {
+        ok = await filler.fill(el, item.value, item);
+      } catch (e) {
+        // 单个 filler 抛异常不该中断整批填充，尝试下一个 filler / 下一个字段
+        // eslint-disable-next-line no-console
+        console.warn(`[自动填充] ${item.selector} 填充异常 (${filler.name})`, e);
+        continue;
+      }
+      if (ok === true) {
+        markFilled(el);
+        // eslint-disable-next-line no-console
+        console.log(`[自动填充] ${item.selector} 填充完成 (${filler.name})`);
+        return true;
+      }
     }
-  }
 
-  // eslint-disable-next-line no-console
-  console.warn(`[自动填充] ${item.selector} 没有可用的填充器`);
-  return false;
+    // eslint-disable-next-line no-console
+    console.warn(`[自动填充] ${item.selector} 没有可用的填充器`);
+    return false;
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.warn(`[自动填充] ${item?.selector} 处理异常`, e);
+    return false;
+  }
 }
 
 /**
@@ -225,15 +240,32 @@ export function executeFill(profileOverride) {
   return enqueueFill(() => fillOnce(profileOverride, true), { manual: true });
 }
 
+let autoObserver = null;
+let autoCheckTimer = null;
+
+function teardownAutoFill() {
+  if (autoCheckTimer != null) {
+    clearTimeout(autoCheckTimer);
+    autoCheckTimer = null;
+  }
+  if (autoObserver) {
+    autoObserver.disconnect();
+    autoObserver = null;
+  }
+}
+
 /**
- * 自动模式：MutationObserver 监听 DOM，等元素出现后填充
+ * 自动模式：MutationObserver 监听 DOM，等元素出现后填充。
+ * 可重复调用（幂等）：配置更新 / 开关切换 / SPA 路由变化时重建 observer。
  */
 export function autoFillIfEnabled() {
+  teardownAutoFill();
+
   const cfg = resolveConfig();
   if (!cfg.AUTO_FILL_ON_LOAD) return;
 
   const getFields = () => {
-    // 每次回调重新解析配置，避免闭包持有过期的 PAGE_CONFIGS（配置更新事件不会重建 observer）
+    // 每次回调重新解析配置，避免闭包持有过期的 PAGE_CONFIGS
     const config = findMatchingConfig(resolveConfig().PAGE_CONFIGS, window.location.href);
     if (!config) return null;
     ensureProfiles(config);
@@ -247,41 +279,64 @@ export function autoFillIfEnabled() {
       return !!el && isFilled(el);
     });
 
+  // 当前页面没有匹配配置或没有字段：不挂 observer，避免每个页面都监听整棵 DOM
+  const initialFields = getFields();
+  if (!initialFields || initialFields.length === 0) return;
+
   let done = false;
-  const finish = (observer) => {
+  const finish = (notify) => {
     if (done) return;
     done = true;
-    observer.disconnect();
-    // eslint-disable-next-line no-console
-    console.log('[自动填充] 所有表单项已填充完毕');
+    teardownAutoFill();
+    if (notify) {
+      // eslint-disable-next-line no-console
+      console.log('[自动填充] 所有表单项已填充完毕');
+    }
   };
 
-  const observer = new MutationObserver(() => {
-    if (done) return;
-
+  const check = () => {
+    if (done || autoObserver !== observer) return;
     const fields = getFields();
-    if (!fields || fields.length === 0) return;
+    if (!fields || fields.length === 0) {
+      // SPA 路由切到不匹配的页面，停止监听（路由监听器会在切回来时重建）
+      finish(false);
+      return;
+    }
 
     if (isAllFilled(fields)) {
-      finish(observer);
+      finish(true);
       return;
     }
 
     enqueueFill(async () => {
       await fillOnce(undefined, false);
+      if (done || autoObserver !== observer) return;
       const latest = getFields();
-      if (latest && isAllFilled(latest)) finish(observer);
+      if (!latest || latest.length === 0) {
+        finish(false);
+        return;
+      }
+      if (isAllFilled(latest)) finish(true);
     });
-  });
+  };
 
-  if (document.body) {
+  const observer = new MutationObserver(() => {
+    if (done || autoObserver !== observer || autoCheckTimer != null) return;
+    autoCheckTimer = setTimeout(() => {
+      autoCheckTimer = null;
+      check();
+    }, 0);
+  });
+  autoObserver = observer;
+
+  const startObserving = () => {
+    if (autoObserver !== observer || done) return;
     observer.observe(document.body, { childList: true, subtree: true });
+  };
+  if (document.body) {
+    startObserving();
   } else {
-    document.addEventListener(
-      'DOMContentLoaded',
-      () => observer.observe(document.body, { childList: true, subtree: true }),
-      { once: true }
-    );
+    document.addEventListener('DOMContentLoaded', startObserving, { once: true });
   }
 }
 

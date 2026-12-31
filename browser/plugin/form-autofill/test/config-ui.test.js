@@ -88,6 +88,15 @@ describe('mountFloatingButton', () => {
     expect(btn.style.left).toBe('100px');
     expect(btn.style.top).toBe('80px');
   });
+
+  it('SHOW_FLOATING_BUTTON=false 时不挂载并移除已有按钮', () => {
+    localStorage.setItem(
+      'form_autofill_config_v3',
+      JSON.stringify({ SHOW_FLOATING_BUTTON: false })
+    );
+    mountFloatingButton();
+    expect(document.querySelector('[data-autofill-fab]')).toBeNull();
+  });
 });
 
 describe('openConfigUI', () => {
@@ -389,16 +398,17 @@ describe('openConfigUI - 保存', () => {
 });
 
 describe('openConfigUI - 测试填充', () => {
-  it('测试按钮设置 window.__AUTOFILL_CONFIG__ 并触发 execute-fill 事件', () => {
+  it('测试按钮通过事件 detail.config 传配置，不污染 window.__AUTOFILL_CONFIG__', () => {
     openConfigUI();
     const root = getUiRoot();
-    let fired = false;
-    window.addEventListener('autofill:execute-fill', () => {
-      fired = true;
+    let detail = null;
+    window.addEventListener('autofill:execute-fill', (e) => {
+      detail = e.detail;
     });
     root.querySelector('[data-act="test"]').click();
-    expect(window.__AUTOFILL_CONFIG__).toBeDefined();
-    expect(fired).toBe(true);
+    expect(detail).toBeTruthy();
+    expect(detail.config.PAGE_CONFIGS).toBeTruthy();
+    expect(window.__AUTOFILL_CONFIG__).toBeUndefined();
   });
 });
 
@@ -670,5 +680,125 @@ describe('openConfigUI - 行内 hint 搬到 title', () => {
     const valueCell = root.querySelector('td.value-col');
     expect(valueCell).not.toBeNull();
     expect(valueCell.querySelector('.hint')).toBeNull();
+  });
+});
+
+describe('openConfigUI - 新增页面 / 空 URL / 保存', () => {
+  it('新增页面自带 default profile，可直接新增字段并保存', () => {
+    openConfigUI();
+    const root = getUiRoot();
+    root.querySelectorAll('.tabs button')[1].click();
+    root.querySelector('[data-act="add-page"]').click();
+
+    // 新页面被选中，profile tab 有 default
+    const profileTabs = Array.from(root.querySelectorAll('[data-act="select-profile"] .name'))
+      .map((el) => el.textContent);
+    expect(profileTabs).toContain('default');
+
+    root.querySelector('[data-act="add-field"]').click();
+    expect(root.querySelectorAll('input[data-field="selector"]').length).toBe(1);
+
+    root.querySelector('[data-act="save"]').click();
+    const saved = JSON.parse(localStorage.getItem('form_autofill_config_v3'));
+    const newPage = saved.PAGE_CONFIGS[saved.PAGE_CONFIGS.length - 1];
+    expect(Object.keys(newPage.profiles)).toEqual(['default']);
+    expect(newPage.profiles.default.fields).toHaveLength(1);
+  });
+
+  it('空 urlPattern 输入框标红，填写后恢复', () => {
+    openConfigUI();
+    const root = getUiRoot();
+    root.querySelectorAll('.tabs button')[1].click();
+    root.querySelector('[data-act="add-page"]').click();
+    const urlInput = root.querySelector('[data-page-field="urlPattern"]');
+    expect(urlInput.classList.contains('field-invalid')).toBe(true);
+    urlInput.value = '/new';
+    urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(urlInput.classList.contains('field-invalid')).toBe(false);
+  });
+
+  it('保存默认配置时 RegExp urlPattern 序列化为 /.../ 字符串', () => {
+    openConfigUI();
+    const root = getUiRoot();
+    root.querySelector('[data-act="save"]').click();
+    const saved = JSON.parse(localStorage.getItem('form_autofill_config_v3'));
+    expect(saved.PAGE_CONFIGS[0].urlPattern).toBe('/\\/user\\/(profile|edit)/');
+  });
+});
+
+describe('openConfigUI - profile 重命名 / 字段排序', () => {
+  it('重命名 profile 保持顺序并更新激活态', () => {
+    openConfigUI();
+    const root = getUiRoot();
+    root.querySelectorAll('.tabs button')[1].click();
+    root.querySelectorAll('.list-item')[0].click();
+    root.querySelector('[data-act="add-profile"]').click();
+
+    const renameBtns = root.querySelectorAll('[data-act="rename-profile"]');
+    const lastRename = renameBtns[renameBtns.length - 1];
+    const origPrompt = window.prompt;
+    window.prompt = () => 'prod';
+    try {
+      lastRename.click();
+    } finally {
+      window.prompt = origPrompt;
+    }
+    const names = Array.from(root.querySelectorAll('[data-act="select-profile"] .name'))
+      .map((el) => el.textContent);
+    expect(names).toContain('prod');
+
+    root.querySelector('[data-act="save"]').click();
+    const saved = JSON.parse(localStorage.getItem('form_autofill_config_v3'));
+    const keys = Object.keys(saved.PAGE_CONFIGS[0].profiles);
+    expect(keys).toEqual(['default', 'prod']);
+  });
+
+  it('字段支持下移/上移，并持久化顺序', () => {
+    openConfigUI();
+    const root = getUiRoot();
+    root.querySelectorAll('.tabs button')[1].click();
+    root.querySelectorAll('.list-item')[0].click();
+
+    const firstSelectors = Array.from(root.querySelectorAll('input[data-field="selector"]'))
+      .map((el) => el.value);
+    expect(firstSelectors.length).toBeGreaterThanOrEqual(2);
+
+    root.querySelector('button[data-act="move-field-down"][data-fi="0"]').click();
+    const afterMove = Array.from(root.querySelectorAll('input[data-field="selector"]'))
+      .map((el) => el.value);
+    expect(afterMove[0]).toBe(firstSelectors[1]);
+    expect(afterMove[1]).toBe(firstSelectors[0]);
+
+    root.querySelector('button[data-act="move-field-up"][data-fi="1"]').click();
+    const afterBack = Array.from(root.querySelectorAll('input[data-field="selector"]'))
+      .map((el) => el.value);
+    expect(afterBack).toEqual(firstSelectors);
+  });
+});
+
+describe('openConfigUI - 快捷键冲突提示', () => {
+  it('录制一个与其他动作重复的组合键时给出警告', () => {
+    openConfigUI();
+    const root = getUiRoot();
+    const recorder = root.querySelector('[data-shortcut-recorder="SHORTCUT"]');
+    recorder.click();
+    // 默认 SHORTCUT_PROFILE_SWITCH 是 Alt+Shift+P，把 SHORTCUT 也录成这个组合
+    recorder.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'P',
+        code: 'KeyP',
+        altKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+    );
+    const hint = root.querySelector('[data-shortcut-warning="SHORTCUT"]');
+    expect(hint.textContent).toMatch(/重复/);
+    expect(hint.classList.contains('warn')).toBe(true);
+    const otherHint = root.querySelector(
+      '[data-shortcut-warning="SHORTCUT_PROFILE_SWITCH"]'
+    );
+    expect(otherHint.textContent).toMatch(/重复/);
   });
 });

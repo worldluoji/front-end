@@ -44,7 +44,7 @@ describe('nativeFiller.fill - input/textarea', () => {
 });
 
 describe('nativeFiller.fill - checkbox', () => {
-  it('勾选/取消', () => {
+  it('勾选/取消，且 change 只触发一次', () => {
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     const handler = vi.fn();
@@ -52,7 +52,7 @@ describe('nativeFiller.fill - checkbox', () => {
 
     expect(nativeFiller.fill(cb, true, { type: 'checkbox' })).toBe(true);
     expect(cb.checked).toBe(true);
-    expect(handler).toHaveBeenCalled();
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   it('value=false 取消勾选', () => {
@@ -130,5 +130,41 @@ describe('nativeFiller.fill - select', () => {
     expect(nativeFiller.fill(select, 'b', { type: 'select' })).toBe(true);
     expect(select.value).toBe('b');
     expect(handler).toHaveBeenCalled();
+  });
+
+  it('支持按选项文本（label）匹配', () => {
+    const select = document.createElement('select');
+    const opt = document.createElement('option');
+    opt.value = 'tech';
+    opt.textContent = '技术部';
+    select.appendChild(opt);
+    expect(nativeFiller.fill(select, '技术部', { type: 'select' })).toBe(true);
+    expect(select.value).toBe('tech');
+  });
+
+  it('找不到匹配选项时返回 false，不清空当前值', () => {
+    const select = document.createElement('select');
+    const a = document.createElement('option');
+    a.value = 'a';
+    const b = document.createElement('option');
+    b.value = 'b';
+    select.append(a, b);
+    select.value = 'b';
+    expect(nativeFiller.fill(select, 'nope', { type: 'select' })).toBe(false);
+    expect(select.value).toBe('b');
+  });
+
+  it('multiple select 支持数组并取消未匹配项', () => {
+    const select = document.createElement('select');
+    select.multiple = true;
+    ['a', 'b', 'c'].forEach((v) => {
+      const opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = v.toUpperCase();
+      select.appendChild(opt);
+    });
+    select.options[2].selected = true;
+    expect(nativeFiller.fill(select, ['a', 'B'], { type: 'select' })).toBe(true);
+    expect(Array.from(select.selectedOptions).map((o) => o.value)).toEqual(['a', 'b']);
   });
 });

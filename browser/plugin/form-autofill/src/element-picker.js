@@ -140,8 +140,23 @@ export function pickElementFromPage() {
       updateHighlight();
     }
 
+    // mousedown / pointerdown 发生在 click 之前；不拦截的话页面输入框会先被聚焦、
+    // 下拉先展开/收起，拾取器还没点到元素页面状态已经变了
+    function swallowDown(e) {
+      const target = getTarget(e);
+      if (!target) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') {
+        e.stopImmediatePropagation();
+      }
+    }
+
     function cleanup() {
       document.removeEventListener('mousemove', onMove, true);
+      document.removeEventListener('pointerdown', swallowDown, true);
+      document.removeEventListener('mousedown', swallowDown, true);
+      document.removeEventListener('mouseup', swallowDown, true);
       document.removeEventListener('click', onClick, true);
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('scroll', onScrollOrResize, true);
@@ -150,6 +165,9 @@ export function pickElementFromPage() {
     }
 
     document.addEventListener('mousemove', onMove, true);
+    document.addEventListener('pointerdown', swallowDown, true);
+    document.addEventListener('mousedown', swallowDown, true);
+    document.addEventListener('mouseup', swallowDown, true);
     document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('scroll', onScrollOrResize, true);

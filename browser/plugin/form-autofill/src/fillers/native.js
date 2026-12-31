@@ -4,7 +4,12 @@
  * 支持：input / textarea / select / checkbox / radio
  */
 
-import { setNativeValue, triggerInputEvents, fillInput } from '../dom-utils.js';
+import {
+  setNativeValue,
+  triggerInputEvents,
+  fillInput,
+  clickAndEnsureChange,
+} from '../dom-utils.js';
 
 function fillCheckbox(el, value) {
   if (el.type !== 'checkbox') return false;
@@ -12,33 +17,25 @@ function fillCheckbox(el, value) {
   const desired = !!value;
   if (el.checked === desired) return true;
 
-  // 用 click() 模拟用户操作：浏览器会切换 checked + 触发原生 change/input 事件，
-  // 这是 Vue 2 / Vue 3 / React v-model 都能感知的标准路径。
-  el.click();
-
-  // 兜底：
-  // - real browser：click 会切 checked + 派 change，幂等
-  // - happy-dom：click 切 checked 但不一定派 change，需手动补
-  if (el.checked !== desired) {
-    el.checked = desired;
-  }
-  el.dispatchEvent(new Event('change', { bubbles: true }));
+  // 用 click() 模拟用户操作；只有 click 未派发 change 时才兜底补发
+  clickAndEnsureChange(el, desired);
   return el.checked === desired;
 }
 
 function fillRadio(el, value) {
   if (el.type !== 'radio') return false;
-  // value === true 表示"选中该 radio"，否则按 value 匹配
-  if (value !== true && (value == null || el.value !== String(value))) {
-    return false;
+  // value === true 表示"选中该 radio"，否则按 value/label 匹配
+  if (value !== true) {
+    if (value == null) return false;
+    const strValue = String(value).trim();
+    const labelText = (el.closest('label')?.textContent || '').trim();
+    if (el.value !== strValue && labelText !== strValue) {
+      return false;
+    }
   }
   if (el.checked) return true;
 
-  el.click();
-
-  // 兜底：click 切 checked（real browser）或不切（happy-dom）都补一次 change
-  if (!el.checked) el.checked = true;
-  el.dispatchEvent(new Event('change', { bubbles: true }));
+  clickAndEnsureChange(el, true);
   return el.checked;
 }
 
@@ -49,9 +46,46 @@ function fillRange(el, value) {
   return true;
 }
 
+function normalizeOptionText(s) {
+  return String(s ?? '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function fillSelect(el, value) {
   if (el.tagName !== 'SELECT') return false;
-  el.value = value == null ? '' : String(value);
+  const options = Array.from(el.options || el.querySelectorAll('option'));
+  const values = (Array.isArray(value) ? value : [value]).map((v) =>
+    v == null ? '' : String(v)
+  );
+
+  if (el.multiple) {
+    let matchedAny = false;
+    for (const opt of options) {
+      const shouldSelect =
+        values.includes(opt.value)
+        || values.some((v) => normalizeOptionText(v) === normalizeOptionText(opt.textContent));
+      if (shouldSelect) matchedAny = true;
+      if (opt.selected !== shouldSelect) opt.selected = shouldSelect;
+    }
+    if (!matchedAny && values.some((v) => v !== '')) return false;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  }
+
+  const target = values[0] ?? '';
+  let option = options.find((o) => o.value === target);
+  if (!option) {
+    const normalizedTarget = normalizeOptionText(target);
+    option = options.find(
+      (o) => normalizeOptionText(o.textContent) === normalizedTarget
+    );
+  }
+  if (!option) return false;
+  el.value = option.value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));
   return true;
 }

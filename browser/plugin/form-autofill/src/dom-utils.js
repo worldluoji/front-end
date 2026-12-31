@@ -46,10 +46,44 @@ export function triggerInputEvents(el) {
 export function fillInput(el, value) {
   if (!el) return false;
   if (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') return false;
-  el.focus();
+  try {
+    el.focus({ preventScroll: true });
+  } catch {
+    el.focus();
+  }
   setNativeValue(el, value);
   triggerInputEvents(el);
   return true;
+}
+
+/**
+ * 模拟用户点击 checkbox/radio：真实浏览器 click() 会切换状态并派发 change，
+ * 但 happy-dom 等环境不一定派发。这里监听一次是否已有 change，没有才补发，
+ * 避免真实页面 @change 逻辑被执行两次。
+ * @param {HTMLInputElement} input
+ * @param {boolean} desiredChecked
+ * @returns {boolean} 点击期间是否收到过原生 change
+ */
+export function clickAndEnsureChange(input, desiredChecked) {
+  // 禁用控件不强行改状态，也不补发 change
+  if (input.disabled) return false;
+  let sawChange = false;
+  const onChange = () => {
+    sawChange = true;
+  };
+  input.addEventListener('change', onChange);
+  try {
+    input.click();
+  } finally {
+    input.removeEventListener('change', onChange);
+  }
+  if (typeof desiredChecked === 'boolean' && input.checked !== desiredChecked) {
+    input.checked = desiredChecked;
+  }
+  if (!sawChange) {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  return sawChange;
 }
 
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -80,10 +114,12 @@ export async function waitFor(predicate, timeout = 2000, interval = 50) {
 export function observeUntil(visibleCheck, timeout = 2000) {
   return new Promise((resolve) => {
     let resolved = false;
+    let timer = null;
     const finish = (value) => {
       if (resolved) return;
       resolved = true;
       observer.disconnect();
+      if (timer != null) clearTimeout(timer);
       resolve(value);
     };
 
@@ -91,7 +127,15 @@ export function observeUntil(visibleCheck, timeout = 2000) {
       const v = visibleCheck();
       if (v) finish(v);
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    const root = document.body || document.documentElement;
+    if (root) {
+      observer.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['style', 'class', 'hidden'],
+      });
+    }
 
     const immediate = visibleCheck();
     if (immediate) {
@@ -99,7 +143,7 @@ export function observeUntil(visibleCheck, timeout = 2000) {
       return;
     }
 
-    setTimeout(() => finish(visibleCheck()), timeout);
+    timer = setTimeout(() => finish(visibleCheck()), timeout);
   });
 }
 
@@ -122,5 +166,24 @@ export function querySelectorSafe(root, selector) {
       `[自动填充] 无效的 CSS selector，已跳过：${selector.slice(0, 80)}${selector.length > 80 ? '...' : ''}`
     );
     return null;
+  }
+}
+
+/**
+ * 安全 querySelectorAll：与 querySelectorSafe 一致，但返回所有匹配元素数组。
+ * @param {Document|Element} root
+ * @param {string} selector
+ * @returns {Element[]}
+ */
+export function querySelectorAllSafe(root, selector) {
+  if (!root || typeof selector !== 'string' || selector.trim() === '') return [];
+  try {
+    return Array.from(root.querySelectorAll(selector));
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[自动填充] 无效的 CSS selector，已跳过：${selector.slice(0, 80)}${selector.length > 80 ? '...' : ''}`
+    );
+    return [];
   }
 }

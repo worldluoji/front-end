@@ -30,6 +30,19 @@ describe('isUrlMatch', () => {
     expect(isUrlMatch(123, 'https://x.com')).toBe(false);
     expect(isUrlMatch(true, 'https://x.com')).toBe(false);
   });
+
+  it('空字符串 / 纯空白不匹配任何 URL（避免 includes("") 劫持所有页面）', () => {
+    expect(isUrlMatch('', 'https://x.com/anything')).toBe(false);
+    expect(isUrlMatch('   ', 'https://x.com/anything')).toBe(false);
+  });
+
+  it('字符串形式的 /regex/flags 按正则匹配', () => {
+    expect(isUrlMatch('/\\/order\\/(apply|edit)/', 'https://x.com/order/edit')).toBe(true);
+    expect(isUrlMatch('/\\/order\\/(apply|edit)/', 'https://x.com/user/profile')).toBe(false);
+    expect(isUrlMatch('/order/i', 'https://x.com/ORDER/apply')).toBe(true);
+    // 普通路径仍按字符串包含匹配
+    expect(isUrlMatch('/order/apply', 'https://x.com/order/apply?id=1')).toBe(true);
+  });
 });
 
 describe('findMatchingConfig', () => {

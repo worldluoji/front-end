@@ -7,6 +7,7 @@ import {
   autoFillIfEnabled,
 } from '../src/core.js';
 import { fillers } from '../src/fillers/index.js';
+import { resolveConfig } from '../src/config.js';
 import { waitFor } from '../src/dom-utils.js';
 
 beforeEach(() => {
@@ -177,6 +178,48 @@ describe('executeFill - 多字段按顺序', () => {
   });
 });
 
+describe('executeFill - 异常隔离', () => {
+  it('单个字段 filler 抛异常不阻塞后续字段', async () => {
+    const bad = document.createElement('input');
+    bad.id = 'bad';
+    const good = document.createElement('input');
+    good.id = 'good';
+    document.body.append(bad, good);
+
+    const boom = {
+      name: 'boom',
+      match(el) {
+        return el.id === 'bad';
+      },
+      fill() {
+        throw new Error('boom');
+      },
+    };
+    fillers.unshift(boom);
+    window.__AUTOFILL_CONFIG__ = {
+      PAGE_CONFIGS: [
+        {
+          name: '异常隔离',
+          urlPattern: '/',
+          fields: [
+            { selector: '#bad', value: 'B', type: 'input' },
+            { selector: '#good', value: 'G', type: 'input' },
+          ],
+        },
+      ],
+    };
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await executeFill();
+      expect(good.value).toBe('G');
+    } finally {
+      warnSpy.mockRestore();
+      const idx = fillers.indexOf(boom);
+      if (idx >= 0) fillers.splice(idx, 1);
+    }
+  });
+});
+
 describe('executeFill - 部分元素未就绪', () => {
   it('只填存在的字段，不存在的字段不阻塞后续', async () => {
     const a = document.createElement('input');
@@ -300,11 +343,11 @@ describe('executeFill - parallelGroup', () => {
 
   it('未分组的字段仍按数组顺序串行', async () => {
     const order = [];
-    const origQuery = document.querySelector.bind(document);
-    document.querySelector = (sel) => {
-      const el = origQuery(sel);
-      if (el) order.push(sel);
-      return el;
+    const origQueryAll = document.querySelectorAll.bind(document);
+    document.querySelectorAll = (sel) => {
+      const list = origQueryAll(sel);
+      if (list.length > 0 && (sel === '#a' || sel === '#b')) order.push(sel);
+      return list;
     };
 
     const a = document.createElement('input'); a.id = 'a'; document.body.appendChild(a);
@@ -322,21 +365,25 @@ describe('executeFill - parallelGroup', () => {
         },
       ],
     };
-    await executeFill();
+    try {
+      await executeFill();
+    } finally {
+      document.querySelectorAll = origQueryAll;
+    }
 
     // #a 必须在 #b 之前被访问
     expect(order.indexOf('#a')).toBeLessThan(order.indexOf('#b'));
-
-    document.querySelector = origQuery;
   });
 
   it('未分组的字段后于分组（同组完成后才进下一步）', async () => {
     const order = [];
-    const origQuery = document.querySelector.bind(document);
-    document.querySelector = (sel) => {
-      const el = origQuery(sel);
-      if (el) order.push(sel);
-      return el;
+    const origQueryAll = document.querySelectorAll.bind(document);
+    document.querySelectorAll = (sel) => {
+      const list = origQueryAll(sel);
+      if (list.length > 0 && (sel === '#a' || sel === '#b' || sel === '#c')) {
+        order.push(sel);
+      }
+      return list;
     };
 
     const a = document.createElement('input'); a.id = 'a'; document.body.appendChild(a);
@@ -356,14 +403,16 @@ describe('executeFill - parallelGroup', () => {
         },
       ],
     };
-    await executeFill();
+    try {
+      await executeFill();
+    } finally {
+      document.querySelectorAll = origQueryAll;
+    }
 
     // #c 必须在 #a 和 #b 之后
     const idxC = order.indexOf('#c');
     expect(idxC).toBeGreaterThan(order.indexOf('#a'));
     expect(idxC).toBeGreaterThan(order.indexOf('#b'));
-
-    document.querySelector = origQuery;
   });
 });
 
@@ -526,12 +575,14 @@ describe('cycleProfile', () => {
       ],
     };
 
+    const pageId = resolveConfig().PAGE_CONFIGS[0].id;
+    expect(pageId).toBeTruthy();
     expect(cycleProfile()).toEqual({ configName: '测试', profile: 'demo' });
     expect(cycleProfile()).toEqual({ configName: '测试', profile: 'prod' });
     expect(cycleProfile()).toEqual({ configName: '测试', profile: 'default' });
     expect(
       JSON.parse(localStorage.getItem('form_autofill_active_profiles'))
-    ).toEqual({ 测试: 'default' });
+    ).toEqual({ [pageId]: 'default' });
   });
 
   it('只有 1 个 profile 时不切换，返回 null', async () => {
@@ -620,9 +671,10 @@ describe('cycleProfile', () => {
     });
     window.dispatchEvent(event);
     // 只该切一次：default → demo；若累加会切到 prod / 再到 demo，expect 'demo'
+    const pageId = resolveConfig().PAGE_CONFIGS[0].id;
     expect(
       JSON.parse(localStorage.getItem('form_autofill_active_profiles') || '{}')
-    ).toEqual({ 测试: 'demo' });
+    ).toEqual({ [pageId]: 'demo' });
   });
 });
 
@@ -869,5 +921,48 @@ describe('autoFillIfEnabled', () => {
     await new Promise((r) => setTimeout(r, 50));
 
     expect(i1.value).toBe('');
+  });
+
+  it('关闭后重新开启并再次调用 autoFillIfEnabled 会开始观察填充', async () => {
+    window.__AUTOFILL_CONFIG__.AUTO_FILL_ON_LOAD = false;
+    autoFillIfEnabled();
+
+    // 配置更新后重新启用
+    window.__AUTOFILL_CONFIG__.AUTO_FILL_ON_LOAD = true;
+    autoFillIfEnabled();
+
+    const i1 = document.createElement('input');
+    i1.id = 'f1';
+    const i2 = document.createElement('input');
+    i2.id = 'f2';
+    document.body.append(i1, i2);
+    await waitFor(() => i1.value === 'a' && i2.value === 'b', 1000, 20);
+    expect(i1.value).toBe('a');
+    expect(i2.value).toBe('b');
+  });
+
+  it('全部填完后再调用 autoFillIfEnabled 能重建 observer 处理新增字段', async () => {
+    autoFillIfEnabled();
+    const i1 = document.createElement('input');
+    i1.id = 'f1';
+    const i2 = document.createElement('input');
+    i2.id = 'f2';
+    document.body.append(i1, i2);
+    await waitFor(() => i1.value === 'a' && i2.value === 'b', 1000, 20);
+
+    // 模拟配置更新：新增字段并重建 observer
+    window.__AUTOFILL_CONFIG__.PAGE_CONFIGS[0].fields.push({
+      selector: '#f3',
+      value: 'c',
+      type: 'input',
+    });
+    autoFillIfEnabled();
+    const i3 = document.createElement('input');
+    i3.id = 'f3';
+    document.body.appendChild(i3);
+    await waitFor(() => i3.value === 'c', 1000, 20);
+    expect(i3.value).toBe('c');
+    expect(i1.value).toBe('a');
+    expect(i2.value).toBe('b');
   });
 });

@@ -128,6 +128,46 @@ describe('selector-generator', () => {
   });
 });
 
+describe('field-resolver 多匹配时优先可见可编辑元素', () => {
+  it('selector 命中隐藏副本时优先返回可见的那个', () => {
+    document.body.innerHTML = `
+      <div class="pc"><input class="dup" id="hidden-one" /></div>
+      <div class="mobile"><input class="dup" id="visible-one" /></div>
+    `;
+    document.querySelector('.pc').style.display = 'none';
+    const el = resolveFieldElement({ selector: '.dup', type: 'input' });
+    expect(el.id).toBe('visible-one');
+  });
+
+  it('优先返回未禁用项', () => {
+    document.body.innerHTML = `
+      <input class="dup2" id="disabled-one" disabled />
+      <input class="dup2" id="enabled-one" />
+    `;
+    const el = resolveFieldElement({ selector: '.dup2', type: 'input' });
+    expect(el.id).toBe('enabled-one');
+  });
+
+  it('label 兜底时跳过隐藏表单块', () => {
+    document.body.innerHTML = `
+      <div class="el-form-item old" style="display:none">
+        <label class="el-form-item__label">用户名</label>
+        <div class="el-input"><input id="old-input" /></div>
+      </div>
+      <div class="el-form-item current">
+        <label class="el-form-item__label">用户名</label>
+        <div class="el-input"><input id="new-input" /></div>
+      </div>
+    `;
+    const el = resolveFieldElement({
+      selector: '#does-not-exist',
+      labelText: '用户名',
+      type: 'input',
+    });
+    expect(el.id).toBe('new-input');
+  });
+});
+
 describe('field-resolver label 兜底', () => {
   it('selector 失效时按原生 label 文本定位 input', () => {
     document.body.innerHTML = `
